@@ -62,13 +62,15 @@ export function AuthProvider({ children }) {
   const login = useCallback((nextUser, nextToken) => getSession().login(nextUser, nextToken), [getSession]);
   const logout = useCallback(() => getSession().logout(), [getSession]);
 
+  const logoutIf = useCallback((forToken, beforeLogout) => getSession().logoutIf(forToken, beforeLogout), [getSession]);
+
   // Session-aware replacement for a raw setUser: refused when `forToken` is no
   // longer this tab's session, so a late profile response for account A can
   // never be shown while account B's token is active.
   const updateUser = useCallback((forToken, nextUser) => getSession().updateUser(forToken, nextUser), [getSession]);
 
   return (
-    <AuthContext.Provider value={{ user, token, updateUser, login, logout, loading }}>
+    <AuthContext.Provider value={{ user, token, updateUser, login, logout, logoutIf, loading }}>
       {children}
     </AuthContext.Provider>
   );

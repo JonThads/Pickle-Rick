@@ -119,11 +119,15 @@ export function createNotificationsController(api, token) {
   // Shared by markRead / markAllRead.
   async function mutate(markingId, call, applyToList, reloadAfter = false) {
     if (state.markingId !== null) return; // one mutation at a time (buttons are disabled too)
+    // A list load in flight now is about to be discarded, and may be the only
+    // one carrying a newly arrived notification: it has to be asked for again.
+    const interrupted = loadsInFlight > 0;
     ++version; // any list request already in flight is now stale
     set({ markingId, actionError: '' });
     try {
       const data = await call();
       if (disposed) return;
+      const reload = reloadAfter || interrupted || loadsInFlight > 0;
       ++version; // ...and so is one that started while we were waiting
       set({
         notifications: state.notifications.map(applyToList),
@@ -134,10 +138,12 @@ export function createNotificationsController(api, token) {
       // that arrived since may be on screen as unread (or not yet), so take the
       // authoritative list instead of trusting the local edit. load() reports
       // its own failure through refreshError, so it is not awaited here.
-      if (reloadAfter) load();
+      if (reload) load();
     } catch (err) {
       if (disposed) return;
       set({ actionError: err.message, markingId: null });
+      // The mutation failed, but it still discarded any load that overlapped it.
+      if (interrupted || loadsInFlight > 0) load();
     }
   }
 

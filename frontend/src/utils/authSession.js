@@ -42,6 +42,13 @@ export function createAuthSession({ api, storage, key, apply }) {
       });
   }
 
+  function logout() {
+    generation++;
+    currentToken = null;
+    storage.removeItem(key);
+    emit({ user: null, token: null, loading: false });
+  }
+
   return {
     /** First load of this tab: resolve the stored token, if any. */
     start() {
@@ -71,11 +78,18 @@ export function createAuthSession({ api, storage, key, apply }) {
       storage.setItem(key, token);
       emit({ user, token, loading: false });
     },
-    logout() {
-      generation++;
-      currentToken = null;
-      storage.removeItem(key);
-      emit({ user: null, token: null, loading: false });
+    logout,
+    /**
+     * Log out only if `forToken` is still the stored token, for work that ends
+     * a session after a request (account deletion). If another tab has signed
+     * into a different account meanwhile, leave it alone. `beforeLogout` runs
+     * first, only when logging out. Returns whether it logged out.
+     */
+    logoutIf(forToken, beforeLogout) {
+      if (!forToken || storage.getItem(key) !== forToken) return false;
+      beforeLogout?.();
+      logout();
+      return true;
     },
     /**
      * Replace the displayed user with a fresh copy (e.g. after a profile save).

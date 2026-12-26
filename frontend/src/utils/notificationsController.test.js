@@ -59,10 +59,10 @@ test('a list that started during the mutation is also dropped (it may predate it
   take(api, 2).resolve({ notifications: [note(1), note(2)], unreadCount: 2, hasMore: false });
   await refresh;
   assert.equal(c.getState().unreadCount, 1);
-  // A load started AFTER the mutation finished is applied normally.
-  const later = c.load();
+  // The controller asks again for itself, and that answer is applied normally.
+  assert.equal(api.calls.length, 4);
   take(api, 3).resolve({ notifications: [note(1, true), note(2)], unreadCount: 1, hasMore: false });
-  await later;
+  await tick();
   assert.equal(c.getState().notifications[0].is_read, true);
 });
 
@@ -243,4 +243,36 @@ test('a stale tab cannot mark the new account\'s notifications read', async () =
   // After disposal a stale button press is harmless: it still carries A's token.
   a.markAllRead();
   assert.equal(api.calls.at(-1).args.at(-1), 'tok-A');
+});
+
+test('marking read during a refresh fetches again, so a new arrival is not hidden', async () => {
+  const api = makeApi();
+  const c = await loaded(api);
+  const refresh = c.load(); // a third notification has arrived on the server
+  const marking = c.markRead(note(1));
+  take(api, 2).resolve({ unreadCount: 2 });
+  await marking;
+  take(api, 1).resolve({ notifications: [note(3), note(1), note(2)], unreadCount: 3, hasMore: false });
+  await refresh; // dropped: it predates the mark-as-read
+  assert.equal(api.calls.length, 4, 'a replacement list request was made');
+  take(api, 3).resolve({ notifications: [note(3), note(1, true), note(2)], unreadCount: 2, hasMore: false });
+  await tick();
+  assert.deepEqual(c.getState().notifications.map((n) => n.id), [3, 1, 2]);
+  assert.equal(c.getState().unreadCount, 2);
+});
+
+test('a refresh dropped by a FAILED mark-as-read is fetched again too', async () => {
+  const api = makeApi();
+  const c = await loaded(api);
+  const refresh = c.load();
+  const marking = c.markRead(note(1));
+  take(api, 1).resolve({ notifications: [note(3), note(1), note(2)], unreadCount: 3, hasMore: false });
+  await refresh;
+  take(api, 2).reject(new Error('offline'));
+  await marking;
+  assert.equal(api.calls.length, 4);
+  take(api, 3).resolve({ notifications: [note(3), note(1), note(2)], unreadCount: 3, hasMore: false });
+  await tick();
+  assert.equal(c.getState().notifications.length, 3);
+  assert.equal(c.getState().actionError, 'offline');
 });

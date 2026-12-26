@@ -131,3 +131,23 @@ test('a disposed session applies nothing', async () => {
   await tick();
   assert.equal(view.user, null);
 });
+
+test('finishing a deletion for A does not log out B, who signed in from another tab', () => {
+  const { session, store } = setup('tok-A');
+  session.start();
+  store.set(KEY, 'tok-B'); // the storage event may not have arrived yet
+  let left = false;
+  assert.equal(session.logoutIf('tok-A', () => { left = true; }), false);
+  assert.equal(store.get(KEY), 'tok-B');
+  assert.equal(left, false);
+});
+
+test('finishing a deletion for the current session leaves the page, then logs out', () => {
+  const { session, store, view } = setup('tok-A');
+  session.start();
+  let tokenWhenLeaving;
+  assert.equal(session.logoutIf('tok-A', () => { tokenWhenLeaving = store.get(KEY); }), true);
+  assert.equal(tokenWhenLeaving, 'tok-A');
+  assert.equal(store.has(KEY), false);
+  assert.equal(view.token, null);
+});

@@ -11,7 +11,7 @@ import Avatar from '../components/Avatar.jsx';
  * both only fire if that section actually changed.
  */
 export default function ProfileSettings() {
-  const { user, token, updateUser, logout } = useAuth();
+  const { user, token, updateUser, logoutIf } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ fullName: user?.full_name || '', location: user?.location || '' });
   const [photoFile, setPhotoFile] = useState(null);
@@ -77,7 +77,7 @@ export default function ProfileSettings() {
    *
    * On success the account is gone, so there's nothing to navigate back to -
    * we move to the landing page FIRST and clear auth state after. Doing it in
-   * that order matters: logout() alone would leave us on /profile, whose
+   * that order matters: logging out alone would leave us on /profile, whose
    * RequireAuth guard would bounce to /login, which is not where UC-06 says a
    * deleted user should end up.
    */
@@ -87,8 +87,12 @@ export default function ProfileSettings() {
     setDeleting(true);
     try {
       await api.deleteAccount(deletePassword, token);
-      navigate('/', { replace: true });
-      logout();
+      // PR-33: end only the session that asked for the deletion. If another tab
+      // has signed into a different account meanwhile, it stays signed in.
+      if (!logoutIf(token, () => navigate('/', { replace: true }))) {
+        cancelDelete();
+        setDeleting(false);
+      }
     } catch (err) {
       // Wrong password (401) lands here - stay on the page with the panel
       // open so the user can retry without starting over.
