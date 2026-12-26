@@ -45,13 +45,13 @@ function startCheck() {
   function release(destroy) {
     if (!client || released) return;
     released = true;
-    // Keep a no-op listener (instead of none) so a late error event on this
-    // client can never become an uncaught exception.
-    if (onClientError) {
-      client.removeListener('error', onClientError);
-      client.on('error', ignoreClientError);
-    }
+    // A healthy connection goes back with no listener of ours: the pool watches
+    // idle clients itself, and anything left here would pile up on every reuse.
+    if (onClientError) client.removeListener('error', onClientError);
     if (destroy) {
+      // A discarded client is never reused, so keep a no-op listener to stop a
+      // late error event from becoming an uncaught exception.
+      client.on('error', ignoreClientError);
       // A stalled socket may not close on a polite end(); tear it down so any
       // pending query rejects promptly. Guarded because it is a pg internal.
       try {
