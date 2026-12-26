@@ -79,11 +79,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          # Same lockfile gap as backend-node - see that job's comment.
 
+      # PR-121: `npm ci` installs exactly what frontend/package-lock.json pins and
+      # fails if it disagrees with package.json.
       - name: Install dependencies
         working-directory: frontend
-        run: npm install
+        run: npm ci
 
       - name: Lint
         working-directory: frontend
