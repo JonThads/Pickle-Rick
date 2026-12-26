@@ -139,12 +139,12 @@ delivered** and is now the critical path for a portfolio piece.
 | BR-03, UC-05-01 | Book an hour slot | ✅ | `createBooking` |
 | BR-06 | "My Bookings" page | ✅ | `listMyBookings` + Player Dashboard |
 | FR-03 | Auto-approval path | ✅ | `approval_type === 'auto' ? 'approved' : 'pending'` |
-| FR-04, UC-05-02 | Manual-approval queue | ✅ | `listBookingsForCourt` + admin accordion |
-| UC-05-02 (Admin) | Approving one player cancels competitors | ✅ | `cancelOtherPendingBookingsForSlot` |
+| FR-04, UC-05-03 | Manual-approval queue | ✅ | `listBookingsForCourt` + admin accordion |
+| UC-05-03 (Admin) | Approving one player cancels competitors | ✅ | `cancelOtherPendingBookingsForSlot` |
 | Rules §Booking | Consecutive slots merged in UI | ✅ | `groupConsecutiveBookings` |
 | — | Double-booking prevention (approved slots) | ✅ | Partial unique index `idx_bookings_slot_approved` |
 | FR-06 | **Block requests on already-approved slots** | 🐞 **DEFECT** | See §5 — the guard doesn't fire |
-| UC-05-02 | Approve + cancel-competitors in one transaction | 🟡 | Two sequential queries, not atomic |
+| UC-05-03 | Approve + cancel-competitors in one transaction | 🟡 | Two sequential queries, not atomic |
 
 ### 4.4 Pasalo (Join Requests) — ✅ Complete
 
@@ -154,7 +154,7 @@ delivered** and is now the critical path for a portfolio piece.
 | FR-07 | Approved joiners shown as "Players" | ✅ |
 | Rules §Pasalo | Approve/decline panel on Player dashboard | ✅ |
 | Rules §Pasalo | 8-player hard cap | ✅ (enforced on request *and* approval) |
-| UC-05-02 | Notify player on approval | 🔨 TODO — no notification system exists |
+| UC-05-03 | Notify player on approval | 🔨 TODO — no notification system exists |
 
 ### 4.5 Inventory Management — ✅ Complete
 
@@ -268,7 +268,7 @@ leaves an approved booking with live competing pending requests.
 Latent today because nothing writes to `orders` — it will break the first
 checkout call written.
 
-**DEF-6 — Doc defects.** UC-05-02 is used as the ID for both the Player and the
+**DEF-6 — Doc defects.** (Use-case ID part resolved by PR-59: the Admin flow is now UC-05-03.) UC-05-02 was used as the ID for both the Player and the
 Admin flow (already flagged inline in the use-case doc); SRS constrains the
 project to local deployment, which conflicts with any cloud-deployment goal.
 
@@ -307,7 +307,7 @@ criteria, affected file paths, and dependency notes.
 | PR-12 | Add court-ownership check to booking approve / cancel / list endpoints | Bug | Highest | DEF-1, BR-05, NFR-03 |
 | PR-13 | Enforce FR-06 — reject booking requests on already-approved slots | Bug | High | DEF-2, FR-06 |
 | PR-14 | Enforce one court name per admin | Bug | Medium | DEF-3, Rules §Admin |
-| PR-15 | Wrap booking approval and competitor cancellation in one transaction | Bug | Medium | DEF-4, UC-05-02 |
+| PR-15 | Wrap booking approval and competitor cancellation in one transaction | Bug | Medium | DEF-4, UC-05-03 |
 | PR-16 | Fix `orders.status` CHECK constraint excluding its own DEFAULT | Bug | Medium | DEF-5, BR-07 |
 | PR-17 | Correct stale unique-constraint comments in `bookingController` | Task | Low | DEF-2, NFR-02 |
 
@@ -353,8 +353,8 @@ it is written down.
 
 | Key | Summary | Type | Priority | Traces |
 |---|---|---|---|---|
-| PR-32 | Add an explicit notification functional requirement to the SRS | Task | Medium | UC-05-02, SRS gap |
-| PR-33 | In-app notifications for booking approval and cancellation | Story | Medium | UC-05-02, BR-08 |
+| PR-32 | Add an explicit notification functional requirement to the SRS | Task | Medium | UC-05-03, SRS gap |
+| PR-33 | In-app notifications for booking approval and cancellation | Story | Medium | UC-05-03, BR-08 |
 | PR-34 | In-app notifications for Pasalo requests and responses | Story | Medium | FR-07, FR-08 |
 
 **PR-33 fixes a real silent failure.** When an admin approves one player, every
@@ -370,7 +370,7 @@ out on arrival at the court.
 | PR-37 | k6 contention scenarios — booking slots and last-unit purchases | Story | High | NFR-01, FR-06, BR-07 |
 | PR-38 | Playwright specs — Court Management module | Story | High | UC-03, UC-04 |
 | PR-39 | Playwright specs — Player Bookings module | Story | High | BR-03, BR-06, FR-03/04/06 |
-| PR-40 | Playwright specs — Booking Acceptance module | Story | High | UC-05-02, FR-04 |
+| PR-40 | Playwright specs — Booking Acceptance module | Story | High | UC-05-03, FR-04 |
 | PR-41 | Playwright specs — Pasalo module | Story | High | FR-07, FR-08 |
 | PR-42 | Add teardown hooks to all Playwright specs | Task | High | CLAUDE.md §Testing |
 | PR-43 | Negative authorization test suite | Task | High | NFR-03, BR-05, BR-08 |
