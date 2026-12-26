@@ -22,6 +22,7 @@ let released;
 let seq;
 let afterAffectedSelect; // optional hook, see runStatement
 let sqlLog; // every statement issued, in order
+let listStatements = 0; // page+count statements run (QA M2: must be exactly one per listing)
 
 function resetDb() {
     seq = 0;
@@ -149,6 +150,23 @@ function runStatement(sql, params, state) {
     }
     if (/SELECT COUNT\(\*\)::int AS count FROM notifications/.test(sql)) {
         return rows([{ count: state.notifications.filter((n) => n.recipient_id === params[0] && !n.is_read).length }]);
+    }
+    if (/^\s*WITH page AS/.test(sql)) {
+        // Combined page + unread count in ONE statement (one snapshot). Same page
+        // rules as below; every row carries the total unread count, and an empty
+        // page still yields one row with a NULL id.
+        listStatements += 1;
+        const [recipient, limit, before] = params;
+        const all = state.notifications.filter((n) => n.recipient_id === recipient);
+        const unread = all.filter((n) => !n.is_read).length;
+        let own = all.slice().sort((a, b) => b.created_at - a.created_at);
+        if (before) {
+            const cursor = own.find((n) => n.id === before);
+            own = cursor ? own.filter((n) => n.created_at < cursor.created_at) : [];
+        }
+        const page = own.slice(0, limit);
+        if (page.length === 0) return rows([{ id: null, unread_count: unread }]);
+        return rows(clone(page).map((n) => ({ ...n, unread_count: unread })));
     }
     if (/FROM notifications\s+WHERE recipient_id/.test(sql)) {
         // params: [recipient, limit (+1 for hasMore), before-cursor id or null]
@@ -385,6 +403,30 @@ test('listing returns only the caller\'s notifications with an unread count; emp
     assert.equal(mine.body.notifications[0].unread_count, undefined);
     const none = await call(notificationController.listMyNotifications, { user: { id: p3 } });
     assert.deepEqual(none.body, { notifications: [], unreadCount: 0, hasMore: false });
+});
+
+test('QA M2: the page and the unread count come from ONE statement (one snapshot), repeatably', async () => {
+    await seedTwoUsers();
+    for (let i = 0; i < 2; i += 1) {
+        const start = sqlLog.length;
+        listStatements = 0;
+        const mine = await call(notificationController.listMyNotifications, { user: { id: p1 } });
+        const issued = sqlLog.slice(start).filter((s) => /notifications/.test(s.sql || s));
+        assert.equal(listStatements, 1, 'a single combined statement');
+        assert.equal(issued.length, 1, 'no second query that could see a different snapshot');
+        assert.equal(mine.body.notifications.length, 1);
+        assert.equal(mine.body.unreadCount, 1);
+    }
+    // An empty page must still carry the (zero) count, never undefined.
+    const none = await call(notificationController.listMyNotifications, { user: { id: p3 } });
+    assert.equal(none.body.unreadCount, 0);
+    assert.deepEqual(none.body.notifications, []);
+    // Unread rows exist but the cursor page is empty: the count is still reported.
+    const first = await call(notificationController.listMyNotifications, { user: { id: p1 } });
+    const past = await call(notificationController.listMyNotifications,
+        { user: { id: p1 }, query: { before: first.body.notifications[0].id } });
+    assert.deepEqual(past.body.notifications, []);
+    assert.equal(past.body.unreadCount, 1, 'count survives an empty page');
 });
 
 test('a user can never read or change another user\'s notification', async () => {

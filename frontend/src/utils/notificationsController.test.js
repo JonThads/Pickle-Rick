@@ -86,6 +86,48 @@ test('mark-all-read is not undone by an older list or an older page', async () =
   assert.equal(s.loadingMore, false, 'older-page button is usable again');
 });
 
+test('QA M1: mark-all never shows a notification that arrived meanwhile as read; the reload settles it', async () => {
+  const api = makeApi();
+  const c = await loaded(api); // 1, 2 unread (call 0)
+  const all = c.markAllRead(); // PATCH read-all = call 1
+  // A new notification (id 3) arrives and a list refresh is requested while the PATCH is in flight.
+  const refresh = c.load(); // call 2
+  take(api, 2).resolve({ notifications: [note(3), note(1), note(2)], unreadCount: 3, hasMore: false });
+  await refresh; // dropped as stale (a mutation is in flight)
+  // Server processed read-all BEFORE id 3 existed: it reports 1 unread.
+  take(api, 1).resolve({ updated: 2, unreadCount: 1 });
+  await all;
+  // A reload was started to settle the state (call 3); until it answers, 3 is NOT shown as read.
+  assert.equal(api.calls.length, 4, 'authoritative reload requested after mark-all');
+  assert.equal(c.getState().unreadCount, 1);
+  take(api, 3).resolve({ notifications: [note(3), note(1, true), note(2, true)], unreadCount: 1, hasMore: false });
+  await tick();
+  const s = c.getState();
+  assert.equal(s.unreadCount, 1);
+  assert.equal(s.notifications.filter((n) => !n.is_read).length, s.unreadCount, 'list and count agree');
+  assert.equal(s.notifications.find((n) => n.id === 3).is_read, false);
+  // Repeated use: a second mark-all succeeds and the final state is all read.
+  const again = c.markAllRead();
+  take(api, 4).resolve({ updated: 1, unreadCount: 0 });
+  await again;
+  take(api, 5).resolve({ notifications: [note(3, true), note(1, true), note(2, true)], unreadCount: 0, hasMore: false });
+  await tick();
+  assert.equal(c.getState().unreadCount, 0);
+  assert.ok(c.getState().notifications.every((n) => n.is_read));
+});
+
+test('QA M1: a failed reload after mark-all warns instead of claiming a settled list', async () => {
+  const api = makeApi();
+  const c = await loaded(api);
+  const all = c.markAllRead();
+  take(api, 1).resolve({ updated: 2, unreadCount: 0 });
+  await all;
+  take(api, 2).reject(new Error('blip'));
+  await tick();
+  assert.equal(c.getState().refreshError, 'blip');
+  assert.equal(c.getState().unreadCount, 0);
+});
+
 test('repeated mark-as-read succeeds and the count stays stable', async () => {
   const api = makeApi();
   const c = await loaded(api);

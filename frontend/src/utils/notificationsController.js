@@ -117,7 +117,7 @@ export function createNotificationsController(api, token) {
   }
 
   // Shared by markRead / markAllRead.
-  async function mutate(markingId, call, applyToList) {
+  async function mutate(markingId, call, applyToList, reloadAfter = false) {
     if (state.markingId !== null) return; // one mutation at a time (buttons are disabled too)
     ++version; // any list request already in flight is now stale
     set({ markingId, actionError: '' });
@@ -130,6 +130,11 @@ export function createNotificationsController(api, token) {
         unreadCount: data.unreadCount,
         markingId: null,
       });
+      // Mark-all can only vouch for what the server had when it ran. Anything
+      // that arrived since may be on screen as unread (or not yet), so take the
+      // authoritative list instead of trusting the local edit. load() reports
+      // its own failure through refreshError, so it is not awaited here.
+      if (reloadAfter) load();
     } catch (err) {
       if (disposed) return;
       set({ actionError: err.message, markingId: null });
@@ -144,8 +149,18 @@ export function createNotificationsController(api, token) {
     );
 
   // The server marks every unread row, including pages not loaded yet.
-  const markAllRead = () =>
-    mutate('all', () => api.markAllNotificationsRead(token), (n) => ({ ...n, is_read: true }));
+  // Only items already shown when the request STARTED were certainly covered by
+  // the server's update; a notification that arrives while it is in flight stays
+  // unread on screen (the server's reply count and the reload then settle it).
+  const markAllRead = () => {
+    const coveredIds = new Set(state.notifications.map((n) => n.id));
+    return mutate(
+      'all',
+      () => api.markAllNotificationsRead(token),
+      (n) => (coveredIds.has(n.id) ? { ...n, is_read: true } : n),
+      true
+    );
+  };
 
   return {
     getState: () => state,

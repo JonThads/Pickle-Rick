@@ -122,22 +122,38 @@ async function notifyOwnersOfDeletedAdminCourts(client, adminId, { now = null } 
 async function listForUser(userId, { limit = DEFAULT_LIST_LIMIT, before = null } = {}) {
     const safeLimit = Math.min(Math.max(parseInt(limit, 10) || DEFAULT_LIST_LIMIT, 1), MAX_LIST_LIMIT);
     // Ask for one extra row: its presence tells us there is another page.
+    // ONE statement returns both the page and the unread total. A single SQL
+    // statement reads one MVCC snapshot, so a notification committed meanwhile
+    // can never appear in the count but not the list (or vice versa), which
+    // would show "No notifications yet" beside an unread badge. The unread CTE
+    // always yields exactly one row, so LEFT JOIN keeps the count even when the
+    // page is empty (those rows then have a NULL id).
     const result = await pool.query(
-        `SELECT id, type, message, is_read, created_at
-           FROM notifications
-          WHERE recipient_id = $1
-            AND ($3::uuid IS NULL
-                 OR (created_at, id) < (SELECT created_at, id FROM notifications
-                                         WHERE id = $3::uuid AND recipient_id = $1))
-          ORDER BY created_at DESC, id DESC
-          LIMIT $2`,
+        `WITH page AS (
+             SELECT id, type, message, is_read, created_at
+               FROM notifications
+              WHERE recipient_id = $1
+                AND ($3::uuid IS NULL
+                     OR (created_at, id) < (SELECT created_at, id FROM notifications
+                                             WHERE id = $3::uuid AND recipient_id = $1))
+              ORDER BY created_at DESC, id DESC
+              LIMIT $2
+         ), unread AS (
+             SELECT COUNT(*)::int AS unread_count FROM notifications
+              WHERE recipient_id = $1 AND is_read = FALSE
+         )
+         SELECT page.id, page.type, page.message, page.is_read, page.created_at, unread.unread_count
+           FROM unread LEFT JOIN page ON TRUE
+          ORDER BY page.created_at DESC, page.id DESC`,
         [userId, safeLimit + 1, before]
     );
 
-    const hasMore = result.rows.length > safeLimit;
-    const notifications = result.rows.slice(0, safeLimit);
-    const unreadCount = await countUnread(userId);
-    return { notifications, unreadCount, hasMore };
+    const unreadCount = result.rows.length > 0 ? result.rows[0].unread_count : 0;
+    const items = result.rows
+        .filter((row) => row.id !== null)
+        .map(({ unread_count, ...notification }) => notification);
+    const hasMore = items.length > safeLimit;
+    return { notifications: items.slice(0, safeLimit), unreadCount, hasMore };
 }
 
 async function countUnread(userId) {
