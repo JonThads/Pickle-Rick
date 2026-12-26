@@ -29,6 +29,7 @@ export function createNotificationsController(api, token) {
   let state = {
     status: 'loading', // 'loading' | 'error' | 'ready'
     errorMessage: '',
+    refreshError: '', // a refresh failed while an older list is still shown
     notifications: [],
     unreadCount: 0,
     hasMore: false,
@@ -59,12 +60,19 @@ export function createNotificationsController(api, token) {
         hasMore: Boolean(data.hasMore),
         moreError: '',
         errorMessage: '',
+        refreshError: '',
         status: 'ready',
       });
     } catch (err) {
       if (disposed || started !== version) return;
-      // A failed refresh must not hide a list that is already on screen.
-      if (state.status === 'ready') return;
+      // A failed refresh keeps the list already on screen (it is still the last
+      // thing we know) but must SAY it could not be refreshed, otherwise an old
+      // "No notifications yet" would pass for current fact. The panel shows a
+      // warning with a retry button while refreshError is set.
+      if (state.status === 'ready') {
+        set({ refreshError: err.message });
+        return;
+      }
       set({ errorMessage: err.message, status: 'error' });
     }
   }

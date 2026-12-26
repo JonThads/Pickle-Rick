@@ -1,0 +1,79 @@
+// =============================================================================
+// Auth session tracker (PR-33 / FR-13, NFR-03)
+// =============================================================================
+// Kept free of React so its ordering rules can be tested with `node --test`.
+//
+// localStorage is shared by every browser tab, so the stored token can change
+// while a "who am I?" request (api.me) is still in flight. Every way the session
+// can change - first load, a `storage` event from another tab, login, logout -
+// therefore goes through ONE generation counter. A response is applied only if
+// no newer session change has started since the request was sent; otherwise it
+// belongs to an old session and is dropped. This covers both a late SUCCESS
+// (which would show the wrong user) and a late FAILURE (which would delete the
+// newer session's token).
+//
+// `apply(patch)` receives partial { user, token, loading } updates.
+
+export function createAuthSession({ api, storage, key, apply }) {
+  let generation = 0;
+  let disposed = false;
+
+  function emit(patch) {
+    if (!disposed) apply(patch);
+  }
+
+  /** Identify whoever `token` belongs to. Supersedes any lookup in flight. */
+  function identify(token) {
+    const run = ++generation;
+    emit({ user: null, token, loading: true }); // never keep showing the previous account
+    api
+      .me(token)
+      .then(({ user }) => {
+        if (run === generation) emit({ user, loading: false });
+      })
+      .catch(() => {
+        if (run !== generation) return; // a newer session owns the state now
+        // Only discard the stored token if it is still the one that failed.
+        if (storage.getItem(key) === token) storage.removeItem(key);
+        emit({ user: null, token: null, loading: false });
+      });
+  }
+
+  return {
+    /** First load of this tab: resolve the stored token, if any. */
+    start() {
+      const stored = storage.getItem(key);
+      if (!stored) {
+        generation++;
+        emit({ user: null, token: null, loading: false });
+        return;
+      }
+      identify(stored);
+    },
+    /** Another tab changed the stored token (login, logout or account switch). */
+    sync() {
+      const next = storage.getItem(key);
+      if (!next) {
+        generation++;
+        emit({ user: null, token: null, loading: false });
+        return;
+      }
+      identify(next);
+    },
+    login(user, token) {
+      generation++; // any pending lookup is now out of date
+      storage.setItem(key, token);
+      emit({ user, token, loading: false });
+    },
+    logout() {
+      generation++;
+      storage.removeItem(key);
+      emit({ user: null, token: null, loading: false });
+    },
+    /** The provider unmounted: apply nothing further. */
+    dispose() {
+      disposed = true;
+      generation++;
+    },
+  };
+}

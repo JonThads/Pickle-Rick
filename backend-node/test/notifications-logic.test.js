@@ -514,13 +514,32 @@ test('page size is clamped, an exactly-full last page claims no more, and an emp
     const big = await call(notificationController.listMyNotifications, { query: { limit: '1000' }, user: { id: p1 } });
     assert.equal(big.body.notifications.length, 100, 'limit capped at 100');
     assert.equal(big.body.hasMore, false, 'exactly 100 rows is not "more"');
-    const small = await call(notificationController.listMyNotifications, { query: { limit: '-5' }, user: { id: p1 } });
-    assert.equal(small.body.notifications.length, 1, 'limit floored at 1');
+    const small = await call(notificationController.listMyNotifications, { query: { limit: '1' }, user: { id: p1 } });
+    assert.equal(small.body.notifications.length, 1, 'limit of 1 honoured');
     assert.equal(small.body.hasMore, true);
     assert.deepEqual(
         (await call(notificationController.listMyNotifications, { user: { id: p3 } })).body,
         { notifications: [], unreadCount: 0, hasMore: false }
     );
+});
+
+test('malformed or structured limit/before are 400 before any query runs (repeatable)', async () => {
+    seedNotifications(p1, 3);
+    const bads = [
+        { limit: '10abc' }, { limit: '1e3' }, { limit: '-5' }, { limit: '0' }, { limit: '' },
+        { limit: ['5', '6'] }, { limit: { a: '1' } },
+        { before: ['x'] }, { before: { a: 'b' } },
+    ];
+    // Twice over: a rejected request must leave no state behind and behave the same again.
+    for (let round = 0; round < 2; round += 1) {
+        for (const query of bads) {
+            const res = await call(notificationController.listMyNotifications, { query, user: { id: p1 } });
+            assert.equal(res.status, 400, `rejects ${JSON.stringify(query)}`);
+        }
+    }
+    const ok = await call(notificationController.listMyNotifications, { query: { limit: '2' }, user: { id: p1 } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.notifications.length, 2);
 });
 
 test('a malformed cursor is 400; another user\'s notification id reveals nothing', async () => {

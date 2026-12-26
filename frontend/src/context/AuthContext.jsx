@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { api } from '../api/client.js';
+import { createAuthSession } from '../utils/authSession.js';
 
 const TOKEN_KEY = 'pickleRickToken';
 
@@ -9,6 +10,10 @@ const AuthContext = createContext(null);
  * Holds the logged-in user everywhere in the app (NavBar, ProfileSettings,
  * route guards). JWTs are stateless, so "logout" is entirely client-side:
  * drop the token and reset state - there is no server session to invalidate.
+ *
+ * PR-33: the session logic (first load, cross-tab changes, login, logout) lives
+ * in utils/authSession.js, where ONE generation counter makes sure a late answer
+ * for an old token can neither show the wrong user nor delete a newer token.
  */
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -17,73 +22,45 @@ export function AuthProvider({ children }) {
   // so it can change underneath us; components that must act strictly as `user`
   // (e.g. notifications, PR-33) send this token, not whatever is stored now.
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY));
+  const sessionRef = useRef(null);
 
-  useEffect(() => {
-    const stored = localStorage.getItem(TOKEN_KEY);
-    if (!stored) {
-      setLoading(false);
-      return;
+  // Lazily (re)created: after StrictMode's mount/cleanup/mount the disposed
+  // instance is replaced by a fresh one.
+  const getSession = useCallback(() => {
+    if (!sessionRef.current) {
+      sessionRef.current = createAuthSession({
+        api,
+        storage: localStorage,
+        key: TOKEN_KEY,
+        apply: (patch) => {
+          if ('user' in patch) setUser(patch.user);
+          if ('token' in patch) setToken(patch.token);
+          if ('loading' in patch) setLoading(patch.loading);
+        },
+      });
     }
-    api
-      .me(stored)
-      .then(({ user: me }) => setUser(me))
-      .catch(() => {
-        localStorage.removeItem(TOKEN_KEY);
-        setToken(null);
-      })
-      .finally(() => setLoading(false));
+    return sessionRef.current;
   }, []);
 
-  // PR-33: another tab logged in, out, or switched account. Drop the user at
-  // once (so nothing keeps showing the previous account) and re-identify from
-  // the new token. A counter ignores an answer for a token that was itself
-  // replaced while we waited.
-  const syncRun = useRef(0);
   useEffect(() => {
+    const session = getSession();
     function onStorage(event) {
       // key === null means the whole storage was cleared.
       if (event.key !== null && event.key !== TOKEN_KEY) return;
-      const run = ++syncRun.current;
-      const next = localStorage.getItem(TOKEN_KEY);
-      setUser(null);
-      setToken(next);
-      if (!next) {
-        setLoading(false);
-        return;
-      }
-      setLoading(true);
-      api
-        .me(next)
-        .then(({ user: me }) => {
-          if (run === syncRun.current) setUser(me);
-        })
-        .catch(() => {
-          if (run === syncRun.current) {
-            localStorage.removeItem(TOKEN_KEY);
-            setToken(null);
-          }
-        })
-        .finally(() => {
-          if (run === syncRun.current) setLoading(false);
-        });
+      session.sync();
     }
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
+    session.start();
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      session.dispose();
+      sessionRef.current = null;
+    };
+  }, [getSession]);
 
-  const login = useCallback((nextUser, nextToken) => {
-    syncRun.current++; // a pending cross-tab lookup is now out of date
-    localStorage.setItem(TOKEN_KEY, nextToken);
-    setToken(nextToken);
-    setUser(nextUser);
-  }, []);
-
-  const logout = useCallback(() => {
-    syncRun.current++;
-    localStorage.removeItem(TOKEN_KEY);
-    setToken(null);
-    setUser(null);
-  }, []);
+  // login/logout go through the same counter, so they also cancel lookups.
+  const login = useCallback((nextUser, nextToken) => getSession().login(nextUser, nextToken), [getSession]);
+  const logout = useCallback(() => getSession().logout(), [getSession]);
 
   return (
     <AuthContext.Provider value={{ user, token, setUser, login, logout, loading }}>

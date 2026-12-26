@@ -5,7 +5,7 @@ import { createNotificationsController } from '../utils/notificationsController.
 
 const INITIAL_STATE = {
   status: 'loading', errorMessage: '', notifications: [], unreadCount: 0, hasMore: false,
-  loadingMore: false, moreError: '', markingId: null, actionError: '',
+  loadingMore: false, moreError: '', markingId: null, actionError: '', refreshError: '',
 };
 
 /**
@@ -48,7 +48,7 @@ export default function NotificationsPanel() {
 
   const {
     status, errorMessage, notifications, unreadCount, hasMore,
-    loadingMore, moreError, markingId, actionError,
+    loadingMore, moreError, markingId, actionError, refreshError,
   } = state;
   const load = () => controller?.load();
   const loadMore = () => controller?.loadMore();
@@ -63,8 +63,9 @@ export default function NotificationsPanel() {
 
   let badge = String(unreadCount);
   if (status === 'loading') badge = '…';
-  if (status === 'error') badge = '!';
-  const showBadge = status !== 'ready' || unreadCount > 0;
+  if (status === 'error' || refreshError) badge = '!';
+  const showBadge = status !== 'ready' || unreadCount > 0 || Boolean(refreshError);
+  const badgeIsWarning = status === 'error' || Boolean(refreshError);
 
   return (
     <section aria-label="Notifications" style={{ marginBottom: '1.5rem' }}>
@@ -78,12 +79,13 @@ export default function NotificationsPanel() {
         Notifications
         {showBadge && (
           <span
-            className={`stamp ${status === 'error' ? 'stamp-hazard' : 'stamp-wax'}`}
+            className={`stamp ${badgeIsWarning ? 'stamp-hazard' : 'stamp-wax'}`}
             style={{ marginLeft: '0.5rem' }}
             aria-label={
               status === 'loading' ? 'Loading notifications'
                 : status === 'error' ? 'Notifications failed to load'
-                  : `${unreadCount} unread notifications`
+                  : refreshError ? 'Notifications could not be refreshed and may be out of date'
+                    : `${unreadCount} unread notifications`
             }
           >
             {badge}
@@ -102,7 +104,15 @@ export default function NotificationsPanel() {
             </div>
           )}
 
-          {status === 'ready' && notifications.length === 0 && (
+          {/* A refresh failed but an older list is shown: say so, offer a retry. */}
+          {status === 'ready' && refreshError && (
+            <div role="alert">
+              <p>Couldn&apos;t refresh notifications ({refreshError}). What&apos;s shown may be out of date.</p>
+              <button type="button" className="secondary" onClick={load}>Try again</button>
+            </div>
+          )}
+
+          {status === 'ready' && notifications.length === 0 && !refreshError && (
             <p style={{ color: 'var(--color-ink-muted)' }}>No notifications yet.</p>
           )}
 

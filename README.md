@@ -108,7 +108,7 @@ Automatic approval at booking creation creates no notification. Messages are sel
 
 | Endpoint (login required, caller's own only) | Purpose |
 | --- | --- |
-| `GET /api/notifications` | Newest first (`?limit=`, default 50, max 100) plus `unreadCount` (all unread, not just this page) and `hasMore`. `?before=<notification id>` returns the next older page, so every unread notification is reachable; a malformed cursor is `400` |
+| `GET /api/notifications` | Newest first (`?limit=` a whole number of at least 1, default 50, capped at 100; anything else, including repeated or structured parameters, is `400`) plus `unreadCount` (all unread, not just this page) and `hasMore`. `?before=<notification id>` returns the next older page, so every unread notification is reachable; a malformed cursor is `400` |
 | `PATCH /api/notifications/:id/read` | Mark one read; repeating it succeeds and does not change the count. Someone else's id returns `404` |
 | `PATCH /api/notifications/read-all` | Mark all read |
 

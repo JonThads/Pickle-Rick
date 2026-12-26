@@ -20,8 +20,17 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 async function listMyNotifications(req, res, next) {
     try {
         const { limit, before } = req.query;
-        if (before !== undefined && !UUID_PATTERN.test(before)) {
+        // Express turns `?before[]=x` / `?before[a]=x` into arrays/objects. Only a
+        // plain string can be a cursor; anything else is rejected here so it never
+        // reaches PostgreSQL (where it would surface as a 500).
+        if (before !== undefined && (typeof before !== 'string' || !UUID_PATTERN.test(before))) {
             return res.status(400).json({ error: 'before must be a notification id' });
+        }
+        // `limit` must be ENTIRELY digits ("10abc", "1e3", "-5", arrays are all
+        // malformed; parseInt would have silently accepted some of them). Values
+        // above the maximum are still capped in the model, as documented.
+        if (limit !== undefined && (typeof limit !== 'string' || !/^\d+$/.test(limit) || Number(limit) < 1)) {
+            return res.status(400).json({ error: 'limit must be a whole number of at least 1' });
         }
         const { notifications, unreadCount, hasMore } = await Notification.listForUser(req.user.id, { limit, before });
         res.json({ notifications, unreadCount, hasMore });

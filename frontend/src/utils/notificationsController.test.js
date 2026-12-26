@@ -131,6 +131,37 @@ test('loading and error states are honest; a failed refresh keeps a shown list',
   take(api, 2).reject(new Error('blip'));
   await refresh;
   assert.equal(c.getState().status, 'ready', 'refresh failure does not blank a good list');
+  assert.equal(c.getState().refreshError, 'blip', 'but the failure is reported, not silent');
+  // Retrying (repeated use) succeeds and clears the warning.
+  const again = c.load();
+  take(api, 3).resolve({ notifications: [note(5)], unreadCount: 1, hasMore: false });
+  await again;
+  assert.equal(c.getState().refreshError, '');
+  assert.equal(c.getState().notifications.length, 1);
+});
+
+test('failed refresh after a populated list keeps the list, warns, and fails again the same way', async () => {
+  const api = makeApi();
+  const c = await loaded(api); // two unread shown
+  for (let i = 1; i <= 2; i += 1) {
+    const refresh = c.load();
+    take(api, i).reject(new Error(`down${i}`));
+    await refresh;
+    const s = c.getState();
+    assert.equal(s.status, 'ready');
+    assert.equal(s.refreshError, `down${i}`);
+    assert.equal(s.notifications.length, 2, 'previous data preserved');
+  }
+});
+
+test('a refresh that failed is not reported once the controller is disposed', async () => {
+  const api = makeApi();
+  const c = await loaded(api);
+  const refresh = c.load();
+  c.dispose();
+  take(api, 1).reject(new Error('late'));
+  await refresh;
+  assert.equal(c.getState().refreshError, '');
 });
 
 test('two-tab account switch: A\'s late response never reaches B\'s screen; requests carry their own token', async () => {
