@@ -28,20 +28,23 @@ function live(req, res) {
 
 async function ready(req, res) {
   const startedAt = Date.now();
-  let cancelled = false;
   let timer;
+
+  // The model hands back a cancel() so an expired deadline can stop further
+  // SQL and destroy a stalled checked-out connection (no pool exhaustion).
+  const attempt = Health.checkConnection();
 
   // Exactly one response is ever sent: whichever of "query finished" and
   // "deadline hit" happens first wins, the other is ignored.
   const deadline = new Promise((resolve) => {
     const remaining = Math.max(0, READINESS_DEADLINE_MS - (Date.now() - startedAt));
     timer = setTimeout(() => {
-      cancelled = true; // a late connection is released without querying
+      attempt.cancel();
       resolve('timeout');
     }, remaining);
   });
 
-  const check = Health.checkConnection(() => cancelled).then(
+  const check = attempt.promise.then(
     () => 'ok',
     () => 'error' // raw error deliberately discarded: no disclosure
   );

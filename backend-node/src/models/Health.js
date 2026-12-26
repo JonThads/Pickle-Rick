@@ -9,37 +9,91 @@ const pool = require('../config/db');
 const READINESS_STATEMENT_TIMEOUT_MS = 2000;
 
 /**
- * Run `SELECT 1` against the database. Resolves on success, rejects on any
- * failure (connection timeout, statement timeout, network error).
+ * Start a readiness check: `SELECT 1` against the database.
  *
- * `isCancelled` lets the caller say "the HTTP deadline already passed". If the
- * connection only arrives after that, it is handed straight back to the pool
- * instead of running a query nobody is waiting for.
+ * Returns `{ promise, cancel }`.
+ *  - `promise` resolves on success and rejects on any failure (connection
+ *    timeout, statement timeout, network error, or cancellation).
+ *  - `cancel()` is called by the controller when the HTTP deadline expires. It
+ *    stops any further SQL from being issued and DESTROYS the checked-out
+ *    connection (instead of waiting for a stalled BEGIN/query/ROLLBACK to
+ *    settle), so repeated stalled probes can never pin connections in the
+ *    shared pool. It is safe to call more than once, or after completion.
  *
  * The statement timeout uses SET LOCAL inside a transaction, so it disappears
  * at COMMIT/ROLLBACK and can never leak into ordinary queries that later
  * reuse this pooled connection.
  */
-async function checkConnection(isCancelled = () => false) {
-  const client = await pool.connect(); // bounded by connectionTimeoutMillis
-  let broken = false;
-  try {
-    if (isCancelled()) return;
-    await client.query('BEGIN');
-    await client.query(`SET LOCAL statement_timeout = ${READINESS_STATEMENT_TIMEOUT_MS}`);
-    await client.query('SELECT 1');
-    await client.query('COMMIT');
-  } catch (err) {
-    try {
-      await client.query('ROLLBACK');
-    } catch (rollbackErr) {
-      broken = true; // connection is unusable; make the pool discard it
+function checkConnection() {
+  let client = null;
+  let cancelled = false;
+  let released = false;
+
+  // Idempotent release: the pool must see exactly one release() per client.
+  // `destroy` = true makes the pool discard the connection rather than reuse it.
+  function release(destroy) {
+    if (!client || released) return;
+    released = true;
+    if (destroy) {
+      // A stalled socket may not close on a polite end(); tear it down so any
+      // pending query rejects promptly. Guarded because it is a pg internal.
+      try {
+        client.connection?.stream?.destroy();
+      } catch (e) {
+        /* best effort */
+      }
     }
-    throw err;
-  } finally {
-    // Passing true destroys the connection rather than returning it to the pool.
-    client.release(broken);
+    try {
+      client.release(destroy);
+    } catch (e) {
+      /* already released/removed: nothing more to do */
+    }
   }
+
+  function cancel() {
+    cancelled = true;
+    release(true);
+  }
+
+  // Throws if the deadline already passed, so no further SQL is issued.
+  function assertActive() {
+    if (cancelled) throw new Error('readiness check cancelled');
+  }
+
+  async function run() {
+    const acquired = await pool.connect(); // bounded by connectionTimeoutMillis
+    client = acquired;
+    // Connection arrived after the deadline: hand it straight back, no query.
+    if (cancelled) {
+      release(false);
+      throw new Error('readiness check cancelled');
+    }
+
+    let broken = false;
+    try {
+      assertActive();
+      await client.query('BEGIN');
+      assertActive();
+      await client.query(`SET LOCAL statement_timeout = ${READINESS_STATEMENT_TIMEOUT_MS}`);
+      assertActive();
+      await client.query('SELECT 1');
+      assertActive();
+      await client.query('COMMIT');
+    } catch (err) {
+      if (!cancelled) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackErr) {
+          broken = true; // connection is unusable; make the pool discard it
+        }
+      }
+      throw err;
+    } finally {
+      release(broken || cancelled);
+    }
+  }
+
+  return { promise: run(), cancel };
 }
 
 module.exports = { checkConnection, READINESS_STATEMENT_TIMEOUT_MS };
