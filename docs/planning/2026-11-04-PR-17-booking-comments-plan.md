@@ -6,7 +6,7 @@
 
 ## Execution
 
-- Inspect the live ticket, current workflow, controller/model guards, schema constraints, FR-06/NFR-02, Business Rules, and UC-05-02 (Admin). Record the checked base commit.
+- Inspect the live ticket, current workflow, controller/model guards, schema constraints, FR-06/NFR-02, Business Rules, and UC-05-03 (Admin; numbered 05-02 at the time). Record the checked base commit.
 - Correct misleading comments in [bookingController.js](../../backend-node/src/controllers/bookingController.js), [Booking.js](../../backend-node/src/models/Booking.js), and [schema.sql](../../db/schema.sql). Explain approved-only uniqueness, application guards, and the unresolved policy. Keep FR-08 Pasalo distinct.
 - Record findings and verification in the [audit report](../verification/2026-11-04-PR-17-booking-comments.md). Update the [documentation index](../README.md) and [changelog](../../CHANGELOG.md).
 - Compare JavaScript and SQL with full-line comments removed against the base. Run JavaScript syntax, local Markdown path, and whitespace checks. Review the complete diff for scope and policy claims.

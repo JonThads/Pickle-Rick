@@ -1,7 +1,7 @@
 // =============================================================================
 // Booking controller
 // =============================================================================
-// Covers BR-03, BR-04, FR-02 to FR-08, UC-05-01, UC-05-02, and the "Pasalo" rules.
+// Covers BR-03, BR-04, FR-02 to FR-08, UC-05-01, UC-05-02, UC-05-03, and the "Pasalo" rules.
 
 const Booking = require('../models/Booking');
 const Court = require('../models/Court');
@@ -29,7 +29,7 @@ async function createBooking(req, res, next) {
         // player; the duplicate-request guard also blocks this player's own
         // pending request. The model repeats both checks under a court lock.
         // Different players' pending requests currently coexist. Business
-        // Rules forbid this, while UC-05-02 (Admin) assumes it: the project owner must
+        // Rules forbid this, while UC-05-03 (Admin) assumes it: the project owner must
         // resolve that policy. Pasalo joins are a separate flow (FR-08).
         const existing = await Booking.findBookingsForCourtOnDate(courtId, bookingDate);
         // PR-13 / FR-06: pending inserts do not hit the approved-only unique
@@ -74,7 +74,7 @@ async function createBooking(req, res, next) {
 }
 
 /**
- * GET /api/bookings/court/:courtId?date=YYYY-MM-DD  (admin view - UC-05-02 step 2)
+ * GET /api/bookings/court/:courtId?date=YYYY-MM-DD  (admin view - UC-05-03 step 2)
  */
 
 async function listBookingsForCourt(req, res, next) {
@@ -129,7 +129,7 @@ async function listMyBookings(req, res, next) {
 
 /**
  * PATCH /api/bookings/:id/approve  (admin only)
- * UC-05-02 (Admin flow): current behavior approves one player's booking and
+ * UC-05-03 (Admin flow): current behavior approves one player's booking and
  * cancels other pending bookings for that slot (Result step 3). This does
  * not settle whether competing initial requests should be allowed; see the
  * unresolved Business Rules/use-case conflict above (PR-17 / NFR-02).

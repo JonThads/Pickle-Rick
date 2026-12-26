@@ -8,7 +8,7 @@ Date: 2026-10-24 (Asia/Singapore). Branch: `fix/PR-12-booking-defects` from `ori
 | --- | --- | --- |
 | PR-12 | Shared court-ownership helper for inventory and booking controllers. Foreign admins receive 403 for booking list, approval and cancellation; players can still cancel their own bookings. | BR-05, NFR-03 |
 | PR-13 | Controller rejects approved-slot requests. Creation locks the court and repeats the slot guard before insertion, including duplicate requests by the same player. Competing pending requests remain allowed. | FR-06, NFR-01 |
-| PR-15 | Approval and cancellation of pending competitors use one checked-out client and transaction, with rollback and release on failure. Approval takes the same court lock as creation. | UC-05-02 Admin, NFR-01 |
+| PR-15 | Approval and cancellation of pending competitors use one checked-out client and transaction, with rollback and release on failure. Approval takes the same court lock as creation. | UC-05-03 (Admin; numbered 05-02 at the time), NFR-01 |
 | PR-16 | Orders default to placed, matching CHECK; the schema comment documents placed to picked_up/cancelled. No purchasing endpoints added. | BR-07 |
 
 The court lock serializes writes per court, including different slots. This is

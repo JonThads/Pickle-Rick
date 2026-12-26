@@ -70,7 +70,7 @@ authorization to implement unrelated changes.
   booker decides, and the eight-player limit includes that booker.
 
 Open clarification as of 2026-10-24: Business Rules forbid multiple pending
-manual booking requests for one slot; UC-05-02 (Admin) and the implementation
+manual booking requests for one slot; UC-05-03 (Admin) and the implementation
 allow them. The user associated competing requests with Pasalo, which is a
 separate flow. Confirm whether multiple initial court-booking requests should
 coexist before changing this rule. Multiple Pasalo join requests do not resolve

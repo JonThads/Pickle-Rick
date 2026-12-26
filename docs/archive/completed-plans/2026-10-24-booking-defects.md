@@ -11,7 +11,7 @@
 
 **Architecture:** Express controllers authorize and enforce business rules; raw SQL models own transactions on dedicated pool clients. Serialize booking creation and approval on the court row so an approval cannot race a new pending insertion. Keep the partial approved-slot unique index.
 
-**Scope:** Jira acceptance criteria for PR-12/13/15/16; BR-03/04/05/07, FR-03/04/06, NFR-01/03, UC-05-02 (Admin). Preserve the unresolved competing-pending behavior as instructed in CODEX-INSTRUCTIONS. Orders begin placed, then become picked_up or cancelled; no purchasing endpoints added.
+**Scope:** Jira acceptance criteria for PR-12/13/15/16; BR-03/04/05/07, FR-03/04/06, NFR-01/03, UC-05-03 (Admin; numbered 05-02 at the time). Preserve the unresolved competing-pending behavior as instructed in CODEX-INSTRUCTIONS. Orders begin placed, then become picked_up or cancelled; no purchasing endpoints added.
 
 **Execution:** The user authorized implementation, visible local testing, Jira PR-14 completion and promotion through qa/main. Work in the current codebase on fix/PR-12-booking-defects from origin/qa, using separate attributable commits. No additional worktree needed for this clean checkout.
 
