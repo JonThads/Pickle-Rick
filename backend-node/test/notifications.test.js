@@ -232,6 +232,40 @@ test('an in-flight player cancellation is not reported as an admin account delet
     assert.equal((await inbox(competitor)).notifications.length, 1);
 });
 
+test('a court and booking created while the admin is being deleted are still notified', async () => {
+    // Stand in for "admin creates a court + a player books it" committing around
+    // the deletion: insert the court (this takes a share lock on the admin's
+    // user row via the foreign key) and a booking, uncommitted.
+    const creating = await pool.connect();
+    let committed = false;
+    try {
+        await creating.query('BEGIN');
+        const newCourt = await creating.query(
+            `INSERT INTO courts (admin_id, name, address, location, hourly_rate_php)
+             VALUES ($1, $2, 'Test only', 'Davao', 300) RETURNING id`,
+            [admin.user.id, `Racing ${randomUUID()}`]
+        );
+        await creating.query(
+            `INSERT INTO bookings (court_id, booked_by, booking_date, start_hour, status)
+             VALUES ($1, $2, $3, 9, 'pending')`,
+            [newCourt.rows[0].id, competitor.user.id, FUTURE]
+        );
+        let finished = false;
+        const deletion = User.deleteUser(admin.user.id).then((r) => { finished = true; return r; });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        assert.equal(finished, false, 'deletion waits for the account lock instead of reading early');
+        await creating.query('COMMIT');
+        committed = true;
+        const result = await deletion;
+        deletedIds.add(admin.user.id);
+        assert.equal(result.notificationsSent, 1, 'the late booking was seen and reported');
+    } finally {
+        if (!committed) await creating.query('ROLLBACK'); // never leave the deletion blocked
+        creating.release();
+    }
+    assert.equal((await inbox(competitor)).notifications.length, 1);
+});
+
 test('paging reaches an unread notification older than the first page', async () => {
     // 55 rows, one per minute; only the OLDEST is unread.
     await pool.query(

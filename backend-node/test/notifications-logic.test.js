@@ -56,6 +56,7 @@ function runStatement(sql, params, state) {
     sqlLog.push(sql);
     const rows = (list) => ({ rows: list, rowCount: list.length });
     if (/^\s*SELECT id FROM courts/.test(sql)) return rows([]);
+    if (/^\s*SELECT id FROM users WHERE id = \$1 FOR UPDATE/.test(sql)) return rows([]); // account lock
     if (/SELECT \*\s+FROM courts/.test(sql)) return rows(state.courts.filter((c) => c.id === params[0]));
     if (/UPDATE bookings SET status = 'approved'/.test(sql)) {
         const hit = state.bookings.filter((b) => b.id === params[0] && b.court_id === params[1] && b.status === 'pending');
@@ -424,6 +425,29 @@ test('admin deletion locks the booking rows it reports, after locking the courts
     const select = sqlLog.findIndex((s) => /SELECT b\.id\s+FROM bookings b/.test(s));
     assert.ok(courtLock >= 0 && select > courtLock, 'court lock comes first (same order as approval)');
     assert.match(sqlLog[select], /FOR UPDATE OF b/, 'affected booking rows are row-locked');
+});
+
+test('admin deletion locks the account row before the courts and before choosing recipients', async () => {
+    addBooking(p1, 'approved', 14, '2026-12-30');
+    await User.deleteUser(admin, { now: NOW });
+    const userLock = sqlLog.findIndex((s) => /FROM users WHERE id = \$1 FOR UPDATE/.test(s));
+    const courtLock = sqlLog.findIndex((s) => /FROM courts WHERE admin_id = \$1 FOR UPDATE/.test(s));
+    const select = sqlLog.findIndex((s) => /SELECT b\.id\s+FROM bookings b/.test(s));
+    assert.ok(userLock >= 0, 'the account row is locked');
+    assert.ok(userLock < courtLock && courtLock < select, 'order: account, courts, affected bookings');
+});
+
+test('a failed deletion still rolls back after the account lock was taken', async () => {
+    addBooking(p1, 'approved', 14, '2026-12-30');
+    failInsertAfter = 0;
+    await assert.rejects(User.deleteUser(admin, { now: NOW }), /injected/);
+    assert.equal(db.bookings.length, 1, 'booking untouched');
+    assert.equal(released, 1, 'connection released');
+    // Repeat use: the same deletion succeeds once the fault is gone, exactly once.
+    failInsertAfter = Infinity;
+    const result = await User.deleteUser(admin, { now: NOW });
+    assert.equal(result.notificationsSent, 1);
+    assert.equal(notesFor(p1).length, 1);
 });
 
 test('a booking the player cancels after the deletion read is not reported as an admin deletion', async () => {

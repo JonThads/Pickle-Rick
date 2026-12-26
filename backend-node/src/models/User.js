@@ -143,7 +143,17 @@ async function deleteUser(id, { now = null } = {}) {
     try {
         await client.query('BEGIN');
 
-        // PR-33 / NFR-01: lock this admin's courts first, in the same order
+        // PR-33 / NFR-01: lock the ACCOUNT row before anything else. Creating a
+        // court inserts a row whose admin_id foreign key needs a share lock on
+        // this user row, so while we hold it FOR UPDATE a court (and so a
+        // booking on it) cannot appear between the recipient read below and the
+        // deletes - otherwise that booking would vanish with no notification.
+        // A missing row is fine: the final DELETE reports it. (A booking made by
+        // this very admin on another admin's court could deadlock with us;
+        // PostgreSQL aborts one side, which rolls back cleanly and can be retried.)
+        await client.query(`SELECT id FROM users WHERE id = $1 FOR UPDATE`, [id]);
+
+        // Then lock this admin's courts, in the same order
         // approval and booking creation do (court lock, then booking rows). A
         // concurrent approval/cancel/booking can then not change the set of
         // bookings between the notification read and the delete below.

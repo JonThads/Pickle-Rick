@@ -10,11 +10,14 @@
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
-async function request(path, { method = 'GET', body, auth = true } = {}) {
+async function request(path, { method = 'GET', body, auth = true, token: explicitToken } = {}) {
   const headers = { 'Content-Type': 'application/json' };
 
   if (auth) {
-    const token = localStorage.getItem('pickleRickToken');
+    // An explicit token pins the request to one login session (PR-33): a tab
+    // whose account was switched in another tab must not silently start
+    // acting as the new account. Otherwise use whatever is stored.
+    const token = explicitToken ?? localStorage.getItem('pickleRickToken');
     if (token) headers.Authorization = `Bearer ${token}`;
   }
 
@@ -59,7 +62,7 @@ async function requestFormData(path, formData) {
 export const api = {
   register: (payload) => request('/api/auth/register', { method: 'POST', body: payload, auth: false }),
   login: (payload) => request('/api/auth/login', { method: 'POST', body: payload, auth: false }),
-  me: () => request('/api/auth/me'),
+  me: (token) => request('/api/auth/me', { token }),
   updateProfile: (payload) => request('/api/auth/me', { method: 'PATCH', body: payload }),
   uploadPhoto: (file) => {
     const formData = new FormData();
@@ -92,10 +95,13 @@ export const api = {
 
   // PR-33 / FR-13: in-app notifications (own only; the server uses the JWT).
   // `before` = id of the oldest notification already loaded; fetches the next page.
-  listNotifications: (before) =>
-    request(`/api/notifications${before ? `?before=${encodeURIComponent(before)}` : ''}`),
-  markNotificationRead: (id) => request(`/api/notifications/${id}/read`, { method: 'PATCH' }),
-  markAllNotificationsRead: () => request('/api/notifications/read-all', { method: 'PATCH' }),
+  // `token` pins the call to the login session the panel was opened under.
+  listNotifications: (before, token) =>
+    request(`/api/notifications${before ? `?before=${encodeURIComponent(before)}` : ''}`, { token }),
+  markNotificationRead: (id, token) =>
+    request(`/api/notifications/${id}/read`, { method: 'PATCH', token }),
+  markAllNotificationsRead: (token) =>
+    request('/api/notifications/read-all', { method: 'PATCH', token }),
 
   listItems: (courtId) => request(`/api/courts/${courtId}/items`),
   createItem: (courtId, payload) =>

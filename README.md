@@ -92,7 +92,7 @@ Schema changes require `docker compose down -v` then `up --build` again to re-ru
 docker compose exec -T postgres psql -U pickle_rick -d pickle_rick -v ON_ERROR_STOP=1 < db/schema.sql
 ```
 
-Only the `notifications` table and its three indexes are new; every other statement in the file is a no-op on an existing database. Until the table exists, approving or cancelling a booking and deleting an admin account fail (the notification write is part of the same transaction), so apply it before running this version. Notifications are not back-filled for changes made before the upgrade.
+Only the `notifications` table and its three indexes are new; every other statement in the file is a no-op on an existing database. Until the table exists, approving a booking, an admin cancelling a player's booking and deleting an admin account fail (the notification write is part of the same transaction), so apply it before running this version. A player cancelling their own booking writes no notification and still works. Notifications are not back-filled for changes made before the upgrade.
 
 ## 🔔 In-app notifications (PR-33, FR-13)
 

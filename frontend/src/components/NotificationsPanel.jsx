@@ -1,5 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import { createNotificationsController } from '../utils/notificationsController.js';
+
+const INITIAL_STATE = {
+  status: 'loading', errorMessage: '', notifications: [], unreadCount: 0, hasMore: false,
+  loadingMore: false, moreError: '', markingId: null, actionError: '',
+};
 
 /**
  * PR-33 / FR-13: the Player dashboard's in-app notifications.
@@ -12,103 +19,46 @@ import { api } from '../api/client.js';
  *   server rather than a local guess.
  */
 export default function NotificationsPanel() {
+  // The token this tab's user logged in with. A new token (another tab switched
+  // account) means a new session: the old controller is disposed and everything
+  // on screen is replaced, so account A's notifications never show under B.
+  const { token } = useAuth();
   const [open, setOpen] = useState(false);
-  const [notifications, setNotifications] = useState([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [status, setStatus] = useState('loading'); // 'loading' | 'error' | 'ready'
-  const [errorMessage, setErrorMessage] = useState('');
-  const [markingId, setMarkingId] = useState(null);
-  const [actionError, setActionError] = useState('');
-  // The server returns newest-first pages; hasMore says older ones exist, so a
-  // player with more than one page can still reach every unread notification.
-  const [hasMore, setHasMore] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState('');
-  // Ignore responses from a request that has since been superseded.
-  const latestRequest = useRef(0);
+  const [controller, setController] = useState(null);
+  const [state, setState] = useState(INITIAL_STATE);
 
-  // Loads the FIRST (newest) page, replacing whatever was shown.
-  const load = useCallback(async () => {
-    const requestId = ++latestRequest.current;
-    setStatus((current) => (current === 'ready' ? current : 'loading'));
-    try {
-      const data = await api.listNotifications();
-      if (requestId !== latestRequest.current) return;
-      setNotifications(data.notifications);
-      setUnreadCount(data.unreadCount);
-      setHasMore(Boolean(data.hasMore));
-      setMoreError('');
-      setErrorMessage('');
-      setStatus('ready');
-    } catch (err) {
-      if (requestId !== latestRequest.current) return;
-      setErrorMessage(err.message);
-      setStatus('error');
-    }
-  }, []);
-
-  // Appends the next older page, continuing after the last notification shown.
-  async function loadMore() {
-    const last = notifications[notifications.length - 1];
-    if (!last || loadingMore) return;
-    const requestId = latestRequest.current; // a reload in between makes this stale
-    setLoadingMore(true);
-    setMoreError('');
-    try {
-      const data = await api.listNotifications(last.id);
-      if (requestId !== latestRequest.current) return;
-      setNotifications((current) => {
-        const seen = new Set(current.map((n) => n.id));
-        return [...current, ...data.notifications.filter((n) => !seen.has(n.id))];
-      });
-      setUnreadCount(data.unreadCount);
-      setHasMore(Boolean(data.hasMore));
-    } catch (err) {
-      setMoreError(err.message);
-    } finally {
-      setLoadingMore(false);
-    }
-  }
-
+  // Created inside the effect (not useMemo) so React StrictMode's
+  // mount/cleanup/mount cycle gets a fresh, un-disposed controller.
   useEffect(() => {
-    load();
-  }, [load]);
+    setOpen(false); // collapse the list when the session changes
+    setState(INITIAL_STATE);
+    if (!token) {
+      setController(null);
+      return undefined;
+    }
+    const next = createNotificationsController(api, token);
+    const unsubscribe = next.subscribe(setState);
+    setController(next);
+    next.load(); // load with the dashboard
+    return () => {
+      unsubscribe();
+      next.dispose(); // late responses for this session are dropped
+    };
+  }, [token]);
+
+  const {
+    status, errorMessage, notifications, unreadCount, hasMore,
+    loadingMore, moreError, markingId, actionError,
+  } = state;
+  const load = () => controller?.load();
+  const loadMore = () => controller?.loadMore();
+  const markRead = (n) => controller?.markRead(n);
+  const markAllRead = () => controller?.markAllRead();
 
   function toggle() {
     const next = !open;
     setOpen(next);
     if (next) load(); // reload every time the list is opened
-  }
-
-  async function markRead(notification) {
-    setMarkingId(notification.id);
-    setActionError('');
-    try {
-      const data = await api.markNotificationRead(notification.id);
-      // Update in place (a reload would drop the older pages already loaded) and
-      // take the unread count from the server's answer, not a local guess.
-      setNotifications((current) => current.map((n) => (n.id === notification.id ? { ...n, is_read: true } : n)));
-      setUnreadCount(data.unreadCount);
-    } catch (err) {
-      setActionError(err.message);
-    } finally {
-      setMarkingId(null);
-    }
-  }
-
-  async function markAllRead() {
-    setMarkingId('all');
-    setActionError('');
-    try {
-      const data = await api.markAllNotificationsRead();
-      // The server marks every unread row, including pages not loaded yet.
-      setNotifications((current) => current.map((n) => ({ ...n, is_read: true })));
-      setUnreadCount(data.unreadCount);
-    } catch (err) {
-      setActionError(err.message);
-    } finally {
-      setMarkingId(null);
-    }
   }
 
   let badge = String(unreadCount);
