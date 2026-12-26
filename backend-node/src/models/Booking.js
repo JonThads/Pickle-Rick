@@ -5,6 +5,7 @@
 // (the "Pasalo" join-request feature from the Business Rules doc).
 
 const pool = require('../config/db');
+const Notification = require('./Notification');
 
 const MAX_PLAYERS_PER_BOOKING = 8; // FR-08 / Pasalo Rules: includes the booking owner.
 
@@ -144,19 +145,77 @@ async function approveBookingAndCancelOthers(bookingId, courtId) {
     try {
         await client.query('BEGIN');
         await client.query('SELECT id FROM courts WHERE id = $1 FOR UPDATE', [courtId]);
+        // PR-33 / FR-13: only a PENDING booking can be approved. Without this
+        // guard a repeated approval would "succeed" again and notify twice.
+        // Under the court lock a concurrent duplicate sees the committed
+        // status, matches no row, and returns null (no state change, no notice).
         const result = await client.query(
             `UPDATE bookings SET status = 'approved'
-             WHERE id = $1 AND court_id = $2 RETURNING *`,
+             WHERE id = $1 AND court_id = $2 AND status = 'pending' RETURNING *`,
             [bookingId, courtId]
         );
         const approved = result.rows[0];
         if (approved) {
-            await cancelOtherPendingBookingsForSlot(
+            const cancelled = await cancelOtherPendingBookingsForSlot(
                 client, approved.id, approved.court_id, approved.booking_date, approved.start_hour
             );
+            // PR-33 / FR-13 / UC-05-03: one notification for the approved
+            // player and one per cancelled competitor, on this same
+            // transaction. If any insert fails the catch below rolls back the
+            // approval and the cancellations too.
+            await Notification.createForBookings(client, [approved.id], {
+                type: Notification.TYPE_APPROVED,
+                event: 'approved',
+            });
+            await Notification.createForBookings(client, cancelled.map((row) => row.id), {
+                type: Notification.TYPE_CANCELLED,
+                event: 'cancelled',
+                reason: "the court admin approved another player's booking for this slot",
+            });
         }
         await client.query('COMMIT');
         return approved || null;
+    } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+    } finally {
+        client.release();
+    }
+}
+
+/**
+ * Cancel one booking; when `notifyOwner` is true (an admin cancelling someone
+ * else's booking) the owner's notification is written in the same transaction
+ * (PR-33 / FR-13). A player cancelling their own booking passes false.
+ *
+ * Only a not-yet-cancelled booking changes state, so a repeated or concurrent
+ * cancel is a harmless no-op that creates no second notification: it returns
+ * the current row unchanged. Returns null if the booking no longer exists.
+ */
+async function cancelBooking(bookingId, { notifyOwner = false } = {}) {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const result = await client.query(
+            `UPDATE bookings SET status = 'cancelled'
+             WHERE id = $1 AND status <> 'cancelled' RETURNING *`,
+            [bookingId]
+        );
+        let booking = result.rows[0];
+        if (booking) {
+            if (notifyOwner) {
+                await Notification.createForBookings(client, [booking.id], {
+                    type: Notification.TYPE_CANCELLED,
+                    event: 'cancelled',
+                    reason: 'cancelled by the court admin',
+                });
+            }
+        } else {
+            const existing = await client.query('SELECT * FROM bookings WHERE id = $1', [bookingId]);
+            booking = existing.rows[0] || null;
+        }
+        await client.query('COMMIT');
+        return booking;
     } catch (error) {
         await client.query('ROLLBACK');
         throw error;
@@ -359,6 +418,7 @@ module.exports = {
   findBookingsForPlayer,
   findBookingById,
   updateBookingStatus,
+  cancelBooking,
   approveBookingAndCancelOthers,
   countApprovedPlayers,
   findApprovedPlayersForBooking,

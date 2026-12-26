@@ -84,6 +84,36 @@ This runs Postgres, the backend, the frontend, pgAdmin, Prometheus, and Grafana 
 
 Schema changes require `docker compose down -v` then `up --build` again to re-run `db/schema.sql` against a fresh database.
 
+### Upgrading an existing database (PR-33 `notifications` table)
+
+`db/schema.sql` only runs automatically on an **empty** database. If you already have data you want to keep, add the new table without wiping anything. The script is idempotent (`IF NOT EXISTS`) and safe to re-run; with the stack running, from the repository root:
+
+```bash
+docker compose exec -T postgres psql -U pickle_rick -d pickle_rick -v ON_ERROR_STOP=1 < db/schema.sql
+```
+
+Only the `notifications` table and its three indexes are new; every other statement in the file is a no-op on an existing database. Until the table exists, approving or cancelling a booking and deleting an admin account fail (the notification write is part of the same transaction), so apply it before running this version. Notifications are not back-filled for changes made before the upgrade.
+
+## 🔔 In-app notifications (PR-33, FR-13)
+
+Players are told, in the app only (no email or push), when a booking changes without them doing it. Each notification is written in the **same transaction** as the change, so a failed write rolls the change back.
+
+| Event | Who is notified |
+| --- | --- |
+| Admin approves a pending booking | The approved player, and every player whose competing pending booking was cancelled |
+| Admin cancels a player's booking | That player (a player cancelling their own booking notifies no one) |
+| Admin deletes their account | Owners of pending/approved bookings on those courts whose scheduled end is still in the future |
+
+Automatic approval at booking creation creates no notification. Messages are self-contained text (event, court name, date, time slot, reason), so they stay readable after the booking or court is deleted; deleting an account removes that user's own notifications.
+
+| Endpoint (login required, caller's own only) | Purpose |
+| --- | --- |
+| `GET /api/notifications` | Newest first (`?limit=`, default 50, max 100) plus `unreadCount` |
+| `PATCH /api/notifications/:id/read` | Mark one read; repeating it succeeds and does not change the count. Someone else's id returns `404` |
+| `PATCH /api/notifications/read-all` | Mark all read |
+
+Whether a booking has ended is judged in the time zone named by the `BOOKING_TIME_ZONE` environment variable (default `Asia/Manila`). Approving an already approved or cancelled booking now returns `409` instead of succeeding again.
+
 ---
 
 ## 🩺 Health and readiness endpoints

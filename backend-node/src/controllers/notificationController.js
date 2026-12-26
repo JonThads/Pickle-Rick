@@ -1,0 +1,61 @@
+// =============================================================================
+// Notification controller  (PR-33 / FR-13, NFR-03)
+// =============================================================================
+// Every handler acts only on req.user.id, which requireAuth takes from the
+// verified JWT. No user id is ever read from the URL, query or body, so one
+// user can never list or change another user's notifications.
+
+const Notification = require('../models/Notification');
+
+// A malformed id can never match a row; answer 404 instead of letting
+// Postgres raise an "invalid uuid" error (which would be a 500).
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * GET /api/notifications  (any logged-in user)
+ * Own notifications, newest first, with the total unread count.
+ */
+async function listMyNotifications(req, res, next) {
+    try {
+        const { notifications, unreadCount } = await Notification.listForUser(req.user.id, req.query.limit);
+        res.json({ notifications, unreadCount });
+    } catch (error) {
+        next(error);
+    }
+}
+
+/**
+ * PATCH /api/notifications/:id/read
+ * Idempotent: marking an already-read notification succeeds and leaves the
+ * unread count unchanged. Someone else's (or a missing) id is a 404 so the
+ * response never reveals whether another user's notification exists.
+ */
+async function markNotificationRead(req, res, next) {
+    try {
+        const { id } = req.params;
+        if (!UUID_PATTERN.test(id)) {
+            return res.status(404).json({ error: 'Notification not found' });
+        }
+        const notification = await Notification.markRead(id, req.user.id);
+        if (!notification) {
+            return res.status(404).json({ error: 'Notification not found' });
+        }
+        const unreadCount = await Notification.countUnread(req.user.id);
+        res.json({ notification, unreadCount });
+    } catch (error) {
+        next(error);
+    }
+}
+
+/** PATCH /api/notifications/read-all - mark every own unread notification read. */
+async function markAllNotificationsRead(req, res, next) {
+    try {
+        const updated = await Notification.markAllRead(req.user.id);
+        const unreadCount = await Notification.countUnread(req.user.id);
+        res.json({ updated, unreadCount });
+    } catch (error) {
+        next(error);
+    }
+}
+
+module.exports = { listMyNotifications, markNotificationRead, markAllNotificationsRead };

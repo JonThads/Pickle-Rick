@@ -147,9 +147,18 @@ async function approveBooking(req, res, next) {
 
         if (!await loadOwnedCourtOr403(req, res, booking.court_id)) return;
 
+        // PR-33 / FR-13: the model only approves a PENDING booking, and writes
+        // the approval + competitor-cancellation notifications in the same
+        // transaction. A null result means nothing changed (and nothing was
+        // notified): the booking was already approved/cancelled, e.g. a
+        // repeated click or a competing admin action.
         const approved = await Booking.approveBookingAndCancelOthers(id, booking.court_id);
         if (!approved) {
-            return res.status(404).json({ error: 'Booking not found' });
+            const current = await Booking.findBookingById(id);
+            if (!current) {
+                return res.status(404).json({ error: 'Booking not found' });
+            }
+            return res.status(409).json({ error: 'This booking is no longer pending' });
         }
 
         res.json({ booking: approved });
@@ -183,7 +192,13 @@ async function cancelBooking(req, res, next) {
             return res.status(403).json({ error: 'You do not have permission to cancel this booking' });
         }
 
-        const cancelled = await Booking.updateBookingStatus(id, 'cancelled');
+        // PR-33 / FR-13: notify the player only when an ADMIN cancels someone
+        // else's booking. A player cancelling their own booking (or an admin
+        // cancelling their own) tells nobody they did not already know.
+        const cancelled = await Booking.cancelBooking(id, { notifyOwner: isAdmin && !isOwner });
+        if (!cancelled) {
+            return res.status(404).json({ error: 'Booking not found' });
+        }
         res.json({ booking: cancelled });
     } catch (error) {
         next(error);

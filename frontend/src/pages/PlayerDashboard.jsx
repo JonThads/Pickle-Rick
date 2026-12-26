@@ -9,6 +9,7 @@ import PlayerSlots from '../components/PlayerSlots.jsx';
 import CourtLinePattern from '../components/CourtLinePattern.jsx';
 import PickleballWatermark from '../components/PickleballWatermark.jsx';
 import Toast from '../components/Toast.jsx';
+import NotificationsPanel from '../components/NotificationsPanel.jsx';
 import { todayKey } from '../utils/date.js';
 
 // Maps raw API error strings to short, player-friendly copy. Unknown
@@ -229,6 +230,9 @@ export default function PlayerDashboard() {
     <div className="page">
       <span className="label-tag">PLAYER DASHBOARD</span>
       <h2>Find a court</h2>
+
+      {/* PR-33 / FR-13: unread indicator + list; loads with the dashboard. */}
+      <NotificationsPanel />
 
       <Toast title={errorTitle(error)} message={friendlyError(error)} onClose={() => setError(null)} />
 

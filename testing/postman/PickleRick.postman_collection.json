@@ -3668,6 +3668,382 @@
       ]
     },
     {
+      "name": "Notifications - PR-33",
+      "item": [
+        {
+          "name": "List Notifications - Unauthenticated",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications",
+            "description": "PR-33 / FR-13. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, UC-05-03, NFR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Notifications - Booking Player",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications",
+            "description": "PR-33 / FR-13. Run the full collection in order; IDs and tokens belong to this run only.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, UC-05-03, NFR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.notifications).to.be.an('array').with.lengthOf(2);",
+                  "pm.expect(body.unreadCount).to.eql(2);",
+                  "body.notifications.forEach(n => { pm.expect(n).to.have.all.keys('id', 'type', 'message', 'is_read', 'created_at'); pm.expect(n.is_read).to.eql(false); });",
+                  "});",
+                  "// Only an admin approval and an admin cancellation notify; the player's own cancellation and any auto-approval do not.",
+                  "pm.test('expected behavior', () => {",
+                  "const notifications = pm.response.json().notifications;",
+                  "pm.expect(notifications.map(n => n.type).sort()).to.eql(['booking_approved', 'booking_cancelled']);",
+                  "notifications.forEach(n => pm.expect(n.message).to.include(' on ').and.to.match(/(AM|PM) - \\d+:00 (AM|PM)/));",
+                  "const cancelled = notifications.find(n => n.type === 'booking_cancelled');",
+                  "pm.expect(cancelled.message).to.include('Reason: cancelled by the court admin.');",
+                  "pm.collectionVariables.set('notificationId', notifications.find(n => n.type === 'booking_approved').id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Notifications - Other Player Sees Only Own",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications",
+            "description": "PR-33 / FR-13. Run the full collection in order; IDs and tokens belong to this run only.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, UC-05-03, NFR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body).to.eql({ notifications: [], unreadCount: 0 });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark Read - Another Player Cannot",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications/{{notificationId}}/read",
+            "description": "PR-33 / FR-13. Run the full collection in order; IDs and tokens belong to this run only.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, UC-05-03, NFR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 404', () => pm.response.to.have.status(404));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark Read - Unauthenticated",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications/{{notificationId}}/read",
+            "description": "PR-33 / FR-13. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, UC-05-03, NFR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify Forbidden Mark Left Notification Unread",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications",
+            "description": "PR-33 / FR-13. Run the full collection in order; IDs and tokens belong to this run only.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, UC-05-03, NFR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.unreadCount).to.eql(2);",
+                  "pm.expect(body.notifications.every(n => n.is_read === false)).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark Read - Owner",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications/{{notificationId}}/read",
+            "description": "PR-33 / FR-13. Run the full collection in order; IDs and tokens belong to this run only.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, UC-05-03, NFR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.notification.id).to.eql(pm.collectionVariables.get('notificationId'));",
+                  "pm.expect(body.notification.is_read).to.eql(true);",
+                  "pm.expect(body.unreadCount).to.eql(1);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark Read - Repeat Is Idempotent",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications/{{notificationId}}/read",
+            "description": "PR-33 / FR-13. Run the full collection in order; IDs and tokens belong to this run only.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, UC-05-03, NFR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.notification.is_read).to.eql(true);",
+                  "pm.expect(body.unreadCount).to.eql(1);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark Read - Malformed Id",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications/not-a-uuid/read",
+            "description": "PR-33 / FR-13. Run the full collection in order; IDs and tokens belong to this run only.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, UC-05-03, NFR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 404', () => pm.response.to.have.status(404));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark All Read - Unauthenticated",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications/read-all",
+            "description": "PR-33 / FR-13. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, UC-05-03, NFR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark All Read - Booking Player",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications/read-all",
+            "description": "PR-33 / FR-13. Run the full collection in order; IDs and tokens belong to this run only.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, UC-05-03, NFR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.updated).to.eql(1);",
+                  "pm.expect(body.unreadCount).to.eql(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Pasalo",
       "item": [
         {
@@ -7822,6 +8198,10 @@
       "key": "atomicLoserId",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "notificationId",
+      "value": ""
     }
   ]
 }

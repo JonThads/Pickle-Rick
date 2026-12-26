@@ -6,6 +6,7 @@
 // query. This is deliberate for learning: you see exactly what SQL runs.
 
 const pool = require('../config/db');
+const Notification = require('./Notification');
 
 /**
  * Insert a new user (Player or Admin - see BR-02) and return the created row
@@ -117,12 +118,19 @@ async function updateUser(id, { fullName, location, photoUrl } = {}) {
  * UI copy in ProfileSettings.jsx warns "This cancels all bookings and cannot
  * be undone" - the controller re-confirms the password before calling this.
  *
+ * PR-33 / FR-13 / UC-06: for an admin, each player who loses a pending or
+ * approved booking that has not yet ended is notified INSIDE this same
+ * transaction, before the bookings are deleted (the notification text is a
+ * self-contained snapshot, so it survives the deletion). The deleted user's own
+ * notifications are removed with the account.
+ *
  * @param {string} id - the user's UUID
+ * @param {{now?: Date}} [options] - test hook to pin the clock; omit in production
  * @returns {Promise<object|null>} counts of what was removed, or null if no
  *   such user existed
  */
 
-async function deleteUser(id) {
+async function deleteUser(id, { now = null } = {}) {
     // A transaction needs one dedicated connection for every statement -
     // pool.query() may hand out a DIFFERENT pooled connection each call, and
     // BEGIN on one connection means nothing to the next. So check one out.
@@ -134,6 +142,16 @@ async function deleteUser(id) {
 
     try {
         await client.query('BEGIN');
+
+        // PR-33 / NFR-01: lock this admin's courts first, in the same order
+        // approval and booking creation do (court lock, then booking rows). A
+        // concurrent approval/cancel/booking can then not change the set of
+        // bookings between the notification read and the delete below.
+        await client.query(`SELECT id FROM courts WHERE admin_id = $1 FOR UPDATE`, [id]);
+
+        // PR-33 / FR-13: notify affected players while their bookings still
+        // exist. Any failure throws and rolls the whole deletion back.
+        const notified = await Notification.notifyOwnersOfDeletedAdminCourts(client, id, { now });
 
         // Delete child tables before their parents, deepest first.
         const orderItems = await client.query(
@@ -160,6 +178,13 @@ async function deleteUser(id) {
                         SELECT id FROM bookings
                          WHERE booked_by = $1 OR court_id IN (${ownedCourts})
                     )`,
+            [id]
+        );
+
+        // This user's OWN notifications (the FK cascade would also do it; explicit
+        // like every other step here, and gives us a count).
+        const ownNotifications = await client.query(
+            `DELETE FROM notifications WHERE recipient_id = $1`,
             [id]
         );
 
@@ -200,6 +225,8 @@ async function deleteUser(id) {
             bookings: bookings.rowCount,
             items: items.rowCount,
             courts: courts.rowCount,
+            notificationsSent: notified,
+            notificationsRemoved: ownNotifications.rowCount,
         };
     } catch (err) {
         // Leave the database exactly as it was, then let the caller's

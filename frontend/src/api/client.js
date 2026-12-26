@@ -90,6 +90,11 @@ export const api = {
   listIncomingJoinRequests: () => request('/api/bookings/join-requests/incoming'),
   listOutgoingJoinRequests: () => request('/api/bookings/join-requests/outgoing'),
 
+  // PR-33 / FR-13: in-app notifications (own only; the server uses the JWT).
+  listNotifications: () => request('/api/notifications'),
+  markNotificationRead: (id) => request(`/api/notifications/${id}/read`, { method: 'PATCH' }),
+  markAllNotificationsRead: () => request('/api/notifications/read-all', { method: 'PATCH' }),
+
   listItems: (courtId) => request(`/api/courts/${courtId}/items`),
   createItem: (courtId, payload) =>
     request(`/api/courts/${courtId}/items`, { method: 'POST', body: payload }),

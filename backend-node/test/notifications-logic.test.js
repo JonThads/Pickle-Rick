@@ -1,0 +1,400 @@
+// PR-33 / FR-13: notification logic tests that run WITHOUT PostgreSQL.
+//
+// The database pool is replaced by a small in-memory fake that understands
+// only the statements these code paths issue, including BEGIN/COMMIT/ROLLBACK
+// snapshots. That lets the real models and controllers be exercised offline
+// for recipients, rollback, duplicate prevention, ownership and the deletion
+// time boundary.
+//
+// LIMIT: the SQL text itself is never executed here. The fake mirrors what the
+// SQL is meant to do, so these tests prove the JavaScript flow (which calls
+// run, in which transaction, with what parameters). The real SQL is covered by
+// notifications.test.js, which needs the Compose stack.
+const { test, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+
+// ---- in-memory database ------------------------------------------------------
+const TZ_OFFSET_HOURS = 8; // Asia/Manila, the module's default BOOKING_TIME_ZONE
+let db;
+let failInsertAfter; // number of notification inserts allowed before one throws
+let insertCalls;
+let released;
+let seq;
+
+function resetDb() {
+    seq = 0;
+    insertCalls = 0;
+    failInsertAfter = Infinity;
+    released = 0;
+    db = { courts: [], bookings: [], notifications: [], users: [] };
+}
+// Real UUID shape (the controller rejects anything else); the prefix is only for readability in failures.
+const id = (_prefix) => `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function hour12(h) {
+    const hh = ((h % 24) + 24) % 24;
+    return `${hh % 12 === 0 ? 12 : hh % 12}:00 ${hh < 12 ? 'AM' : 'PM'}`;
+}
+// Mirrors the message built by Notification.createForBookings' SQL.
+function buildMessage(booking, event, reason) {
+    const court = db.courts.find((c) => c.id === booking.court_id);
+    return `Your booking at ${court.name} on ${booking.booking_date}, ${hour12(booking.start_hour)}` +
+        ` - ${hour12(booking.start_hour + 1)} was ${event}.` + (reason ? ` Reason: ${reason}.` : '');
+}
+// Scheduled end as an absolute instant (booking date/hour are Manila wall time).
+function endInstant(booking) {
+    const [y, m, d] = booking.booking_date.split('-').map(Number);
+    return Date.UTC(y, m - 1, d, booking.start_hour + 1) - TZ_OFFSET_HOURS * 3600 * 1000;
+}
+
+function runStatement(sql, params, state) {
+    const rows = (list) => ({ rows: list, rowCount: list.length });
+    if (/^\s*SELECT id FROM courts/.test(sql)) return rows([]);
+    if (/SELECT \*\s+FROM courts/.test(sql)) return rows(state.courts.filter((c) => c.id === params[0]));
+    if (/UPDATE bookings SET status = 'approved'/.test(sql)) {
+        const hit = state.bookings.filter((b) => b.id === params[0] && b.court_id === params[1] && b.status === 'pending');
+        hit.forEach((b) => { b.status = 'approved'; });
+        return rows(clone(hit));
+    }
+    if (/UPDATE bookings\s+SET status = 'cancelled'\s+WHERE court_id/.test(sql)) {
+        const [court, date, hour, except] = params;
+        const hit = state.bookings.filter((b) => b.court_id === court && b.booking_date === date &&
+            b.start_hour === hour && b.id !== except && b.status === 'pending');
+        hit.forEach((b) => { b.status = 'cancelled'; });
+        return rows(clone(hit));
+    }
+    if (/UPDATE bookings SET status = 'cancelled'\s+WHERE id = \$1 AND status <> 'cancelled'/.test(sql)) {
+        const hit = state.bookings.filter((b) => b.id === params[0] && b.status !== 'cancelled');
+        hit.forEach((b) => { b.status = 'cancelled'; });
+        return rows(clone(hit));
+    }
+    if (/SELECT \* FROM bookings WHERE id/.test(sql) || /SELECT \*\s+FROM bookings\s+WHERE id/.test(sql)) {
+        return rows(clone(state.bookings.filter((b) => b.id === params[0])));
+    }
+    if (/INSERT INTO bookings/.test(sql)) {
+        const [court_id, booked_by, booking_date, start_hour, status] = params;
+        const row = { id: id('b'), court_id, booked_by, booking_date, start_hour, status };
+        state.bookings.push(row);
+        return rows([clone(row)]);
+    }
+    if (/INSERT INTO notifications/.test(sql)) {
+        insertCalls += 1;
+        if (insertCalls > failInsertAfter) throw Object.assign(new Error('injected notification failure'), { code: 'XX000' });
+        const [ids, type, event, reason] = params;
+        let created = 0;
+        for (const bookingId of ids) {
+            const booking = state.bookings.find((b) => b.id === bookingId);
+            if (!booking) continue;
+            // unique (booking_id, type) + ON CONFLICT DO NOTHING
+            if (state.notifications.some((n) => n.booking_id === bookingId && n.type === type)) continue;
+            state.notifications.push({
+                id: id('n'), recipient_id: booking.booked_by, booking_id: bookingId, type,
+                message: buildMessage(booking, event, reason), is_read: false, created_at: ++seq,
+            });
+            created += 1;
+        }
+        return { rows: [], rowCount: created };
+    }
+    if (/SELECT b\.id\s+FROM bookings b/.test(sql)) {
+        const [adminId, , now] = params;
+        const nowMs = now ? new Date(now).getTime() : Date.now();
+        const mine = state.courts.filter((c) => c.admin_id === adminId).map((c) => c.id);
+        return rows(state.bookings.filter((b) => mine.includes(b.court_id) && b.booked_by !== adminId &&
+            ['pending', 'approved'].includes(b.status) && endInstant(b) > nowMs).map((b) => ({ id: b.id })));
+    }
+    if (/DELETE FROM notifications WHERE recipient_id/.test(sql)) {
+        const before = state.notifications.length;
+        state.notifications = state.notifications.filter((n) => n.recipient_id !== params[0]);
+        return { rows: [], rowCount: before - state.notifications.length };
+    }
+    if (/DELETE FROM bookings/.test(sql)) {
+        const mine = state.courts.filter((c) => c.admin_id === params[0]).map((c) => c.id);
+        const before = state.bookings.length;
+        state.bookings = state.bookings.filter((b) => b.booked_by !== params[0] && !mine.includes(b.court_id));
+        return { rows: [], rowCount: before - state.bookings.length };
+    }
+    if (/DELETE FROM courts/.test(sql)) {
+        const before = state.courts.length;
+        state.courts = state.courts.filter((c) => c.admin_id !== params[0]);
+        return { rows: [], rowCount: before - state.courts.length };
+    }
+    if (/DELETE FROM users/.test(sql)) {
+        const known = state.users.includes(params[0]);
+        state.users = state.users.filter((u) => u !== params[0]);
+        return { rows: known ? [{ id: params[0] }] : [], rowCount: known ? 1 : 0 };
+    }
+    if (/^\s*DELETE FROM/.test(sql)) return { rows: [], rowCount: 0 }; // order_items, orders, booking_players, items
+    if (/UPDATE notifications SET is_read = TRUE\s+WHERE id/.test(sql)) {
+        const hit = state.notifications.filter((n) => n.id === params[0] && n.recipient_id === params[1]);
+        hit.forEach((n) => { n.is_read = true; });
+        return rows(clone(hit));
+    }
+    if (/UPDATE notifications SET is_read = TRUE\s+WHERE recipient_id/.test(sql)) {
+        const hit = state.notifications.filter((n) => n.recipient_id === params[0] && !n.is_read);
+        hit.forEach((n) => { n.is_read = true; });
+        return { rows: [], rowCount: hit.length };
+    }
+    if (/SELECT COUNT\(\*\)::int AS count FROM notifications/.test(sql)) {
+        return rows([{ count: state.notifications.filter((n) => n.recipient_id === params[0] && !n.is_read).length }]);
+    }
+    if (/FROM notifications\s+WHERE recipient_id/.test(sql)) {
+        const own = state.notifications.filter((n) => n.recipient_id === params[0]).sort((a, b) => b.created_at - a.created_at);
+        const unread = own.filter((n) => !n.is_read).length;
+        return rows(clone(own.slice(0, params[1]).map((n) => ({ ...n, unread_count: unread }))));
+    }
+    throw new Error(`fake db: unhandled SQL: ${sql.slice(0, 80)}`);
+}
+
+function makeClient() {
+    let snapshot = null;
+    return {
+        async query(sql, params = []) {
+            if (/^\s*BEGIN/.test(sql)) { snapshot = clone(db); return { rows: [], rowCount: 0 }; }
+            if (/^\s*COMMIT/.test(sql)) { snapshot = null; return { rows: [], rowCount: 0 }; }
+            if (/^\s*ROLLBACK/.test(sql)) { if (snapshot) db = snapshot; snapshot = null; return { rows: [], rowCount: 0 }; }
+            return runStatement(sql, params, db);
+        },
+        release() { released += 1; },
+    };
+}
+const fakePool = { query: (sql, params) => runStatement(sql, params, db), connect: async () => makeClient() };
+
+// Replace config/db BEFORE any model loads (the real one needs the `pg` package).
+const dbPath = require.resolve('../src/config/db');
+require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: fakePool };
+const Booking = require('../src/models/Booking');
+const User = require('../src/models/User');
+const Notification = require('../src/models/Notification');
+const bookingController = require('../src/controllers/bookingController');
+const notificationController = require('../src/controllers/notificationController');
+
+// ---- helpers ---------------------------------------------------------------------
+function call(handler, { params = {}, query = {}, body = {}, user }) {
+    return new Promise((resolve, reject) => {
+        const res = {
+            statusCode: 200,
+            status(code) { this.statusCode = code; return this; },
+            json(payload) { resolve({ status: this.statusCode, body: payload }); },
+        };
+        handler({ params, query, body, user }, res, reject);
+    });
+}
+
+let admin, otherAdmin, p1, p2, p3, court;
+function addBooking(owner, status, hour = 9, date = '2026-12-30', onCourt = court) {
+    const booking = { id: id('b'), court_id: onCourt.id, booked_by: owner, booking_date: date, start_hour: hour, status };
+    db.bookings.push(booking);
+    return booking;
+}
+const notesFor = (user) => db.notifications.filter((n) => n.recipient_id === user);
+
+beforeEach(() => {
+    resetDb();
+    [admin, otherAdmin, p1, p2, p3] = ['admin', 'admin2', 'p1', 'p2', 'p3'].map((n) => id(n));
+    db.users = [admin, otherAdmin, p1, p2, p3];
+    court = { id: id('court'), admin_id: admin, name: 'Riverside Court' };
+    db.courts.push(court);
+});
+
+// ---- approval ----------------------------------------------------------------------
+test('approval notifies the approved player and every cancelled competitor, once each', async () => {
+    const winner = addBooking(p1, 'pending');
+    addBooking(p2, 'pending');
+    addBooking(p3, 'pending');
+    const result = await call(bookingController.approveBooking, { params: { id: winner.id }, user: { id: admin, role: 'admin' } });
+    assert.equal(result.status, 200);
+    assert.equal(db.notifications.length, 3);
+    assert.deepEqual(notesFor(p1).map((n) => n.type), ['booking_approved']);
+    assert.deepEqual(notesFor(p2).map((n) => n.type), ['booking_cancelled']);
+    assert.deepEqual(notesFor(p3).map((n) => n.type), ['booking_cancelled']);
+    assert.ok(db.notifications.every((n) => n.is_read === false), 'notifications start unread');
+});
+
+test('messages state event, court, date, slot and reason', async () => {
+    const winner = addBooking(p1, 'pending', 23);
+    addBooking(p2, 'pending', 23);
+    await call(bookingController.approveBooking, { params: { id: winner.id }, user: { id: admin, role: 'admin' } });
+    assert.equal(notesFor(p1)[0].message, 'Your booking at Riverside Court on 2026-12-30, 11:00 PM - 12:00 AM was approved.');
+    assert.match(notesFor(p2)[0].message, /cancelled\. Reason: .*approved another player's booking/);
+    assert.match(notesFor(p2)[0].message, /Riverside Court on 2026-12-30, 11:00 PM/);
+});
+
+test('repeating an approval returns 409 and creates no second notification', async () => {
+    const winner = addBooking(p1, 'pending');
+    addBooking(p2, 'pending');
+    const actor = { id: admin, role: 'admin' };
+    assert.equal((await call(bookingController.approveBooking, { params: { id: winner.id }, user: actor })).status, 200);
+    const repeat = await call(bookingController.approveBooking, { params: { id: winner.id }, user: actor });
+    assert.equal(repeat.status, 409);
+    assert.equal(db.notifications.length, 2);
+});
+
+test('approving a competitor that was already cancelled returns 409 and notifies nobody new', async () => {
+    const winner = addBooking(p1, 'pending');
+    const loser = addBooking(p2, 'pending');
+    const actor = { id: admin, role: 'admin' };
+    await call(bookingController.approveBooking, { params: { id: winner.id }, user: actor });
+    const late = await call(bookingController.approveBooking, { params: { id: loser.id }, user: actor });
+    assert.equal(late.status, 409);
+    assert.equal(db.notifications.length, 2);
+    assert.equal(db.bookings.find((b) => b.id === winner.id).status, 'approved');
+});
+
+test('notification write failure rolls back approval, cancellations and earlier notifications', async () => {
+    const winner = addBooking(p1, 'pending');
+    addBooking(p2, 'pending');
+    addBooking(p3, 'pending');
+    failInsertAfter = 1; // the approved player's insert succeeds, the competitors' insert throws
+    await assert.rejects(Booking.approveBookingAndCancelOthers(winner.id, court.id), /injected notification failure/);
+    assert.deepEqual(db.bookings.map((b) => b.status), ['pending', 'pending', 'pending']);
+    assert.equal(db.notifications.length, 0, 'no partial notification survives');
+    assert.equal(released, 1, 'connection returned to the pool');
+});
+
+test('automatic approval at booking creation creates no notification', async () => {
+    const created = await Booking.createBooking({
+        courtId: court.id, bookedBy: p1, bookingDate: '2026-12-30', startHour: 9, status: 'approved',
+    });
+    assert.equal(created.status, 'approved');
+    assert.equal(db.notifications.length, 0);
+});
+
+// ---- cancellation ----------------------------------------------------------------------
+test('admin cancelling a player booking notifies that player; repeating adds nothing', async () => {
+    const booking = addBooking(p1, 'approved');
+    const actor = { id: admin, role: 'admin' };
+    const first = await call(bookingController.cancelBooking, { params: { id: booking.id }, user: actor });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.booking.status, 'cancelled');
+    assert.equal(notesFor(p1).length, 1);
+    assert.match(notesFor(p1)[0].message, /was cancelled\. Reason: cancelled by the court admin\./);
+    const second = await call(bookingController.cancelBooking, { params: { id: booking.id }, user: actor });
+    assert.equal(second.status, 200);
+    assert.equal(db.notifications.length, 1);
+});
+
+test('a player cancelling their own booking creates no notification', async () => {
+    const booking = addBooking(p1, 'pending');
+    const result = await call(bookingController.cancelBooking, { params: { id: booking.id }, user: { id: p1, role: 'player' } });
+    assert.equal(result.status, 200);
+    assert.equal(db.notifications.length, 0);
+});
+
+test('another player cannot cancel (403) and nothing is written', async () => {
+    const booking = addBooking(p1, 'pending');
+    const result = await call(bookingController.cancelBooking, { params: { id: booking.id }, user: { id: p2, role: 'player' } });
+    assert.equal(result.status, 403);
+    assert.equal(db.notifications.length, 0);
+    assert.equal(db.bookings[0].status, 'pending');
+});
+
+test('admin cancel failure rolls the cancellation back', async () => {
+    const booking = addBooking(p1, 'approved');
+    failInsertAfter = 0;
+    await assert.rejects(Booking.cancelBooking(booking.id, { notifyOwner: true }), /injected/);
+    assert.equal(db.bookings[0].status, 'approved');
+    assert.equal(db.notifications.length, 0);
+});
+
+// ---- account deletion ------------------------------------------------------------------
+const NOW = new Date('2026-12-30T09:00:00+08:00'); // 09:00 Manila on the booking date
+
+test('admin deletion notifies only pending/approved bookings still in the future', async () => {
+    const date = '2026-12-30';
+    addBooking(p1, 'approved', 9, date);   // ends 10:00 > 09:00  -> ongoing, included
+    addBooking(p2, 'pending', 14, date);   // future, included
+    addBooking(p3, 'approved', 8, date);   // ends exactly 09:00  -> excluded
+    addBooking(p3, 'approved', 6, date);   // finished            -> excluded
+    addBooking(p1, 'cancelled', 15, date); // already cancelled   -> excluded
+    addBooking(admin, 'pending', 16, date); // admin's own booking -> excluded
+    const result = await User.deleteUser(admin, { now: NOW });
+    assert.equal(result.notificationsSent, 2);
+    assert.equal(notesFor(p1).length, 1);
+    assert.equal(notesFor(p2).length, 1);
+    assert.equal(notesFor(p3).length, 0);
+    assert.match(notesFor(p2)[0].message, /deleted their account/);
+    assert.equal(db.bookings.length, 0, 'bookings are deleted');
+    assert.ok(notesFor(p1)[0].message.includes('Riverside Court'), 'message stays readable after court/booking deletion');
+});
+
+test('admin deletion in the final minute-boundary: end one hour later than now is included', async () => {
+    addBooking(p1, 'approved', 9, '2026-12-30');
+    const result = await User.deleteUser(admin, { now: new Date('2026-12-30T09:59:59+08:00') });
+    assert.equal(result.notificationsSent, 1);
+});
+
+test('deleting an account removes that user\'s own notifications', async () => {
+    const booking = addBooking(p1, 'approved');
+    await call(bookingController.cancelBooking, { params: { id: booking.id }, user: { id: admin, role: 'admin' } });
+    assert.equal(notesFor(p1).length, 1);
+    const result = await User.deleteUser(p1, { now: NOW });
+    assert.equal(result.notificationsRemoved, 1);
+    assert.equal(notesFor(p1).length, 0);
+});
+
+test('a notification failure during admin deletion rolls the whole deletion back', async () => {
+    addBooking(p1, 'approved', 14, '2026-12-30');
+    failInsertAfter = 0;
+    await assert.rejects(User.deleteUser(admin, { now: NOW }), /injected/);
+    assert.equal(db.users.includes(admin), true);
+    assert.equal(db.courts.length, 1);
+    assert.equal(db.bookings.length, 1);
+    assert.equal(db.notifications.length, 0);
+});
+
+test('deleting an unknown user rolls back and returns null', async () => {
+    addBooking(p1, 'approved', 14, '2026-12-30');
+    assert.equal(await User.deleteUser(id('ghost'), { now: NOW }), null);
+    assert.equal(db.notifications.length, 0);
+});
+
+// ---- API: list / mark read / ownership ------------------------------------------------------
+async function seedTwoUsers() {
+    const first = addBooking(p1, 'approved', 9);
+    const second = addBooking(p2, 'approved', 10);
+    for (const b of [first, second]) {
+        await call(bookingController.cancelBooking, { params: { id: b.id }, user: { id: admin, role: 'admin' } });
+    }
+    return { mine: notesFor(p1)[0], theirs: notesFor(p2)[0] };
+}
+
+test('listing returns only the caller\'s notifications with an unread count; empty is zero', async () => {
+    await seedTwoUsers();
+    const mine = await call(notificationController.listMyNotifications, { user: { id: p1 } });
+    assert.equal(mine.body.notifications.length, 1);
+    assert.equal(mine.body.unreadCount, 1);
+    assert.equal(mine.body.notifications[0].unread_count, undefined);
+    const none = await call(notificationController.listMyNotifications, { user: { id: p3 } });
+    assert.deepEqual(none.body, { notifications: [], unreadCount: 0 });
+});
+
+test('a user can never read or change another user\'s notification', async () => {
+    const { theirs } = await seedTwoUsers();
+    const attempt = await call(notificationController.markNotificationRead, { params: { id: theirs.id }, user: { id: p1 } });
+    assert.equal(attempt.status, 404);
+    assert.equal(db.notifications.find((n) => n.id === theirs.id).is_read, false);
+    const missing = await call(notificationController.markNotificationRead, { params: { id: id('n') }, user: { id: p1 } });
+    assert.equal(missing.status, 404);
+    const malformed = await call(notificationController.markNotificationRead, { params: { id: 'not-a-uuid' }, user: { id: p1 } });
+    assert.equal(malformed.status, 404);
+});
+
+test('marking read succeeds, and marking again succeeds without changing the unread count', async () => {
+    const { mine } = await seedTwoUsers();
+    const first = await call(notificationController.markNotificationRead, { params: { id: mine.id }, user: { id: p1 } });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.notification.is_read, true);
+    assert.equal(first.body.unreadCount, 0);
+    const again = await call(notificationController.markNotificationRead, { params: { id: mine.id }, user: { id: p1 } });
+    assert.equal(again.status, 200);
+    assert.equal(again.body.unreadCount, 0);
+    assert.equal(notesFor(p2)[0].is_read, false, 'other user unaffected');
+});
+
+test('mark-all-read only touches the caller', async () => {
+    await seedTwoUsers();
+    const result = await call(notificationController.markAllNotificationsRead, { user: { id: p1 } });
+    assert.deepEqual(result.body, { updated: 1, unreadCount: 0 });
+    assert.equal(await Notification.countUnread(p2), 1);
+});
