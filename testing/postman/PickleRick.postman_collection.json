@@ -3346,7 +3346,7 @@
               ]
             },
             "url": "{{baseUrl}}/api/bookings/{{bookingId}}/approve",
-            "description": "PR-35 / BR-04, FR-04, UC-05-02. Run the full collection in order; IDs and tokens belong to this run only."
+            "description": "PR-35 / BR-04, FR-04, UC-05-03. Run the full collection in order; IDs and tokens belong to this run only."
           },
           "event": [
             {
@@ -3354,7 +3354,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "// PR-35 / BR-04, FR-04, UC-05-02: verify the contract before using any response as test setup.",
+                  "// PR-35 / BR-04, FR-04, UC-05-03: verify the contract before using any response as test setup.",
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "pm.test('response shape', () => {",
                   "const body = pm.response.json();",

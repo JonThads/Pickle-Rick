@@ -18,7 +18,7 @@ The model's creation and approval paths lock the same parent court row and use o
 
 ## Policy deliberately left unresolved
 
-[FR-06](../requirements/software-requirements-specification.md) permits booking only a slot not tagged approved. [Business Rules](../requirements/business-rules.md) also forbid a second player's request for the same manual court/date/hour. [UC-05-02 (Admin)](../requirements/use-case-specification.md) instead assumes competing initial bookings and cancellation of the others after approval. The current SQL permits different players' pending requests to coexist. This audit preserves that implementation and does not endorse it as the approved rule.
+[FR-06](../requirements/software-requirements-specification.md) permits booking only a slot not tagged approved. [Business Rules](../requirements/business-rules.md) also forbid a second player's request for the same manual court/date/hour. [UC-05-03 (Admin; numbered 05-02 at the time)](../requirements/use-case-specification.md) instead assumes competing initial bookings and cancellation of the others after approval. The current SQL permits different players' pending requests to coexist. This audit preserves that implementation and does not endorse it as the approved rule.
 
 The project owner must resolve that conflict before a behavioral change. FR-08 Pasalo requests join an existing approved booking and are a separate flow; they do not resolve the initial-booking conflict. See the [current workflow guidance](../workflow/CODEX-INSTRUCTIONS.md#4-distinguish-the-two-booking-request-flows). NFR-02 motivates keeping these comments accurate and explicit.
 

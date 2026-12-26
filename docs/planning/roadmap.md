@@ -34,7 +34,7 @@ Remote QA/Main PR gates remain required before promoting this branch.
 - [x] Courts: create, list mine, list by player location, per-day
   availability (BR-04, BR-05, FR-02)
 - [x] Bookings: create (auto vs. manual approval), list mine, list for
-  court, approve, cancel (BR-03, BR-04, FR-03–FR-06, UC-05-01, UC-05-02)
+  court, approve, cancel (BR-03, BR-04, FR-03–FR-06, UC-05-01, UC-05-02, UC-05-03)
 - [x] Pasalo: request to join, approve/disapprove, incoming/outgoing
   lists, 8-player cap enforced (FR-07, FR-08, Pasalo rule)
 - [x] Inventory: item CRUD scoped to the owning admin (UC-04, FR-10 — data

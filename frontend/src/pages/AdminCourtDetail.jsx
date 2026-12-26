@@ -15,7 +15,7 @@ function formatHour(hour) {
 }
 
 /**
- * UC-05-02 (Admin): a court's hourly bookings for one day, expandable per
+ * UC-05-03 (Admin): a court's hourly bookings for one day, expandable per
  * slot to approve/reject contested requests and see who's playing. Also
  * hosts that court's Item/Inventory management (UC-04, BR-07's data model).
  */

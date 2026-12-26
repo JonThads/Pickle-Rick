@@ -18,7 +18,7 @@ const MAX_PLAYERS_PER_BOOKING = 8; // FR-08 / Pasalo Rules: includes the booking
  * The partial unique index is a final guard for APPROVED rows only.
  * PR-17 / NFR-02: different players' PENDING requests currently coexist;
  * this describes implementation, not an agreed booking policy. Business
- * Rules forbid competing initial requests, but UC-05-02 (Admin) assumes
+ * Rules forbid competing initial requests, but UC-05-03 (Admin) assumes
  * them. The project owner's decision remains open; FR-08 Pasalo joins are separate.
  */
 
@@ -52,7 +52,7 @@ async function createBooking({ courtId, bookedBy, bookingDate, startHour, status
 
 /**
  * All bookings for one court on one day - this is what the Admin dashboard
- * shows in UC-05-02 ("Admin sees all hour time slots").
+ * shows in UC-05-03 ("Admin sees all hour time slots").
  */
 
 async function findBookingsForCourtOnDate(courtId, bookingDate) {
@@ -113,7 +113,7 @@ async function updateBookingStatus(bookingId, status) {
 }
 
 /**
- * UC-05-02 (Admin), current behavior: once the admin approves a request for a
+ * UC-05-03 (Admin), current behavior: once the admin approves a request for a
  * contested slot, every other still-PENDING request for that same
  * court/date/hour is cancelled. Only touches 'pending' rows, so it never
  * clobbers a booking that's already 'approved' or 'cancelled'. This cleanup
@@ -134,7 +134,7 @@ async function cancelOtherPendingBookingsForSlot(client, bookingId, courtId, boo
 }
 
 /**
- * PR-15 / UC-05-02 (Admin) / NFR-01: approval and competitor cancellation
+ * PR-15 / UC-05-03 (Admin) / NFR-01: approval and competitor cancellation
  * are one outcome. Every statement uses the same checked-out connection;
  * an error between updates must undo the approval too. The court lock
  * matches createBooking's lock order and prevents late pending inserts.
@@ -167,7 +167,7 @@ async function approveBookingAndCancelOthers(bookingId, courtId) {
 
 /**
  * Same as findBookingsForCourtOnDate, but joined to the owner's profile -
- * this is what the Admin court-detail accordion (UC-05-02) needs to show
+ * this is what the Admin court-detail accordion (UC-05-03) needs to show
  * who requested/holds each slot.
  */
 

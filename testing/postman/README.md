@@ -58,7 +58,7 @@ folders depend on accounts, tokens and resources created earlier.
 | Auth | Register/login for both roles, duplicate/invalid/missing input, unauthenticated access, profile update, multipart photo upload/retrieval, password-confirmed deletion and stale tokens (BR-01/02/08, FR-01/12, UC-01/02/06) |
 | Court Management | Manual/auto creation, duplicate name, role checks, owned lists, location filter, 24-slot availability (BR-04/05, FR-02, UC-03) |
 | Player Bookings | Auto/manual creation, duplicate own request, approved-slot conflict, missing input, own list, foreign cancellation rejection (BR-03/06, FR-03–06) |
-| Booking Acceptance | Owner approval/cancellation, foreign-admin read/approve/cancel rejection and unchanged pending status, wrong-role rejection, approved-slot availability (BR-04/05, FR-04/06, UC-05-02) |
+| Booking Acceptance | Owner approval/cancellation, foreign-admin read/approve/cancel rejection and unchanged pending status, wrong-role rejection, approved-slot availability (BR-04/05, FR-04/06, UC-05-03) |
 | Pasalo | Join, incoming/outgoing, foreign responder, acceptance/rejection, seven joiners plus owner, join and approval rejection at capacity (FR-07/08, Pasalo Rules) |
 | Pasalo Atomic Approval - PR-123 | Two overlapping approvals for one remaining place, persisted eight-player roster, approved/disapproved replay conflicts, and disapproval at full capacity (FR-08, NFR-01) |
 | Items | CRUD, foreign admin/player rejection, wrong-court item, unchanged stock after forbidden writes, persisted edits/deletion (BR-07, FR-10, UC-04) |

@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS bookings (
 -- APPROVED booking per court/date/hour. PENDING and CANCELLED rows are outside
 -- this partial index; it cannot stop a pending insert into an approved slot.
 -- The controller/model guards enforce that restriction (FR-06).
--- Different players' pending requests currently coexist, as UC-05-02 (Admin)
+-- Different players' pending requests currently coexist, as UC-05-03 (Admin)
 -- assumes, but Business Rules forbid competing initial requests. That policy
 -- remains a project-owner decision; this index does not establish an approved rule.
 -- FR-08 Pasalo joins use booking_players and are a separate flow.
