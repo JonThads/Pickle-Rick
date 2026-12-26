@@ -91,7 +91,9 @@ export const api = {
   listOutgoingJoinRequests: () => request('/api/bookings/join-requests/outgoing'),
 
   // PR-33 / FR-13: in-app notifications (own only; the server uses the JWT).
-  listNotifications: () => request('/api/notifications'),
+  // `before` = id of the oldest notification already loaded; fetches the next page.
+  listNotifications: (before) =>
+    request(`/api/notifications${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   markNotificationRead: (id) => request(`/api/notifications/${id}/read`, { method: 'PATCH' }),
   markAllNotificationsRead: () => request('/api/notifications/read-all', { method: 'PATCH' }),
 

@@ -13,12 +13,18 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 /**
  * GET /api/notifications  (any logged-in user)
- * Own notifications, newest first, with the total unread count.
+ * Own notifications, newest first, with the total unread count and `hasMore`.
+ * `?limit=` (1-100) sizes the page; `?before=<notification id>` fetches the next
+ * (older) page so every unread notification can be reached.
  */
 async function listMyNotifications(req, res, next) {
     try {
-        const { notifications, unreadCount } = await Notification.listForUser(req.user.id, req.query.limit);
-        res.json({ notifications, unreadCount });
+        const { limit, before } = req.query;
+        if (before !== undefined && !UUID_PATTERN.test(before)) {
+            return res.status(400).json({ error: 'before must be a notification id' });
+        }
+        const { notifications, unreadCount, hasMore } = await Notification.listForUser(req.user.id, { limit, before });
+        res.json({ notifications, unreadCount, hasMore });
     } catch (error) {
         next(error);
     }

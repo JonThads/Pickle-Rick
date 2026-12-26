@@ -19,9 +19,15 @@ export default function NotificationsPanel() {
   const [errorMessage, setErrorMessage] = useState('');
   const [markingId, setMarkingId] = useState(null);
   const [actionError, setActionError] = useState('');
+  // The server returns newest-first pages; hasMore says older ones exist, so a
+  // player with more than one page can still reach every unread notification.
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState('');
   // Ignore responses from a request that has since been superseded.
   const latestRequest = useRef(0);
 
+  // Loads the FIRST (newest) page, replacing whatever was shown.
   const load = useCallback(async () => {
     const requestId = ++latestRequest.current;
     setStatus((current) => (current === 'ready' ? current : 'loading'));
@@ -30,6 +36,8 @@ export default function NotificationsPanel() {
       if (requestId !== latestRequest.current) return;
       setNotifications(data.notifications);
       setUnreadCount(data.unreadCount);
+      setHasMore(Boolean(data.hasMore));
+      setMoreError('');
       setErrorMessage('');
       setStatus('ready');
     } catch (err) {
@@ -38,6 +46,29 @@ export default function NotificationsPanel() {
       setStatus('error');
     }
   }, []);
+
+  // Appends the next older page, continuing after the last notification shown.
+  async function loadMore() {
+    const last = notifications[notifications.length - 1];
+    if (!last || loadingMore) return;
+    const requestId = latestRequest.current; // a reload in between makes this stale
+    setLoadingMore(true);
+    setMoreError('');
+    try {
+      const data = await api.listNotifications(last.id);
+      if (requestId !== latestRequest.current) return;
+      setNotifications((current) => {
+        const seen = new Set(current.map((n) => n.id));
+        return [...current, ...data.notifications.filter((n) => !seen.has(n.id))];
+      });
+      setUnreadCount(data.unreadCount);
+      setHasMore(Boolean(data.hasMore));
+    } catch (err) {
+      setMoreError(err.message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   useEffect(() => {
     load();
@@ -53,8 +84,11 @@ export default function NotificationsPanel() {
     setMarkingId(notification.id);
     setActionError('');
     try {
-      await api.markNotificationRead(notification.id);
-      await load(); // refresh list + unread count from the server
+      const data = await api.markNotificationRead(notification.id);
+      // Update in place (a reload would drop the older pages already loaded) and
+      // take the unread count from the server's answer, not a local guess.
+      setNotifications((current) => current.map((n) => (n.id === notification.id ? { ...n, is_read: true } : n)));
+      setUnreadCount(data.unreadCount);
     } catch (err) {
       setActionError(err.message);
     } finally {
@@ -66,8 +100,10 @@ export default function NotificationsPanel() {
     setMarkingId('all');
     setActionError('');
     try {
-      await api.markAllNotificationsRead();
-      await load();
+      const data = await api.markAllNotificationsRead();
+      // The server marks every unread row, including pages not loaded yet.
+      setNotifications((current) => current.map((n) => ({ ...n, is_read: true })));
+      setUnreadCount(data.unreadCount);
     } catch (err) {
       setActionError(err.message);
     } finally {
@@ -155,6 +191,18 @@ export default function NotificationsPanel() {
                   </li>
                 ))}
               </ul>
+              {moreError && <p role="alert" style={{ color: 'var(--color-hazard)' }}>Couldn&apos;t load older notifications: {moreError}</p>}
+              {hasMore && (
+                <button
+                  type="button"
+                  className="secondary"
+                  style={{ marginTop: '0.75rem' }}
+                  disabled={loadingMore}
+                  onClick={loadMore}
+                >
+                  {loadingMore ? 'Loading…' : moreError ? 'Try again' : 'Load older notifications'}
+                </button>
+              )}
             </>
           )}
         </div>

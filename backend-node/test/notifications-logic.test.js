@@ -20,9 +20,13 @@ let failInsertAfter; // number of notification inserts allowed before one throws
 let insertCalls;
 let released;
 let seq;
+let afterAffectedSelect; // optional hook, see runStatement
+let sqlLog; // every statement issued, in order
 
 function resetDb() {
     seq = 0;
+    afterAffectedSelect = null;
+    sqlLog = [];
     insertCalls = 0;
     failInsertAfter = Infinity;
     released = 0;
@@ -49,6 +53,7 @@ function endInstant(booking) {
 }
 
 function runStatement(sql, params, state) {
+    sqlLog.push(sql);
     const rows = (list) => ({ rows: list, rowCount: list.length });
     if (/^\s*SELECT id FROM courts/.test(sql)) return rows([]);
     if (/SELECT \*\s+FROM courts/.test(sql)) return rows(state.courts.filter((c) => c.id === params[0]));
@@ -81,11 +86,13 @@ function runStatement(sql, params, state) {
     if (/INSERT INTO notifications/.test(sql)) {
         insertCalls += 1;
         if (insertCalls > failInsertAfter) throw Object.assign(new Error('injected notification failure'), { code: 'XX000' });
-        const [ids, type, event, reason] = params;
+        const [ids, type, event, reason, onlyStatuses] = params;
         let created = 0;
         for (const bookingId of ids) {
             const booking = state.bookings.find((b) => b.id === bookingId);
             if (!booking) continue;
+            // AND ($5 IS NULL OR b.status = ANY($5)): status re-checked at insert time
+            if (onlyStatuses && !onlyStatuses.includes(booking.status)) continue;
             // unique (booking_id, type) + ON CONFLICT DO NOTHING
             if (state.notifications.some((n) => n.booking_id === bookingId && n.type === type)) continue;
             state.notifications.push({
@@ -100,8 +107,12 @@ function runStatement(sql, params, state) {
         const [adminId, , now] = params;
         const nowMs = now ? new Date(now).getTime() : Date.now();
         const mine = state.courts.filter((c) => c.admin_id === adminId).map((c) => c.id);
-        return rows(state.bookings.filter((b) => mine.includes(b.court_id) && b.booked_by !== adminId &&
-            ['pending', 'approved'].includes(b.status) && endInstant(b) > nowMs).map((b) => ({ id: b.id })));
+        const selected = state.bookings.filter((b) => mine.includes(b.court_id) && b.booked_by !== adminId &&
+            ['pending', 'approved'].includes(b.status) && endInstant(b) > nowMs).map((b) => ({ id: b.id }));
+        // Test hook: lets a test commit a concurrent change right after this
+        // (unlocked) read, i.e. the exact window the review found.
+        if (afterAffectedSelect) afterAffectedSelect(selected);
+        return rows(selected);
     }
     if (/DELETE FROM notifications WHERE recipient_id/.test(sql)) {
         const before = state.notifications.length;
@@ -139,9 +150,15 @@ function runStatement(sql, params, state) {
         return rows([{ count: state.notifications.filter((n) => n.recipient_id === params[0] && !n.is_read).length }]);
     }
     if (/FROM notifications\s+WHERE recipient_id/.test(sql)) {
-        const own = state.notifications.filter((n) => n.recipient_id === params[0]).sort((a, b) => b.created_at - a.created_at);
-        const unread = own.filter((n) => !n.is_read).length;
-        return rows(clone(own.slice(0, params[1]).map((n) => ({ ...n, unread_count: unread }))));
+        // params: [recipient, limit (+1 for hasMore), before-cursor id or null]
+        const [recipient, limit, before] = params;
+        let own = state.notifications.filter((n) => n.recipient_id === recipient).sort((a, b) => b.created_at - a.created_at);
+        if (before) {
+            // the cursor lookup is scoped to the recipient; an unknown cursor => empty page
+            const cursor = own.find((n) => n.id === before);
+            own = cursor ? own.filter((n) => n.created_at < cursor.created_at) : [];
+        }
+        return rows(clone(own.slice(0, limit)));
     }
     throw new Error(`fake db: unhandled SQL: ${sql.slice(0, 80)}`);
 }
@@ -366,7 +383,7 @@ test('listing returns only the caller\'s notifications with an unread count; emp
     assert.equal(mine.body.unreadCount, 1);
     assert.equal(mine.body.notifications[0].unread_count, undefined);
     const none = await call(notificationController.listMyNotifications, { user: { id: p3 } });
-    assert.deepEqual(none.body, { notifications: [], unreadCount: 0 });
+    assert.deepEqual(none.body, { notifications: [], unreadCount: 0, hasMore: false });
 });
 
 test('a user can never read or change another user\'s notification', async () => {
@@ -397,4 +414,98 @@ test('mark-all-read only touches the caller', async () => {
     const result = await call(notificationController.markAllNotificationsRead, { user: { id: p1 } });
     assert.deepEqual(result.body, { updated: 1, unreadCount: 0 });
     assert.equal(await Notification.countUnread(p2), 1);
+});
+
+// ---- review fixes: concurrent cancellation vs. account deletion --------------------------------
+test('admin deletion locks the booking rows it reports, after locking the courts', async () => {
+    addBooking(p1, 'approved', 14, '2026-12-30');
+    await User.deleteUser(admin, { now: NOW });
+    const courtLock = sqlLog.findIndex((s) => /FROM courts WHERE admin_id = \$1 FOR UPDATE/.test(s));
+    const select = sqlLog.findIndex((s) => /SELECT b\.id\s+FROM bookings b/.test(s));
+    assert.ok(courtLock >= 0 && select > courtLock, 'court lock comes first (same order as approval)');
+    assert.match(sqlLog[select], /FOR UPDATE OF b/, 'affected booking rows are row-locked');
+});
+
+test('a booking the player cancels after the deletion read is not reported as an admin deletion', async () => {
+    const booking = addBooking(p1, 'approved', 14, '2026-12-30');
+    addBooking(p2, 'pending', 15, '2026-12-30');
+    // The player's own cancellation commits in the window after the select
+    // (the race the reviews found). The insert must re-check status and skip it.
+    afterAffectedSelect = () => {
+        db.bookings.find((b) => b.id === booking.id).status = 'cancelled';
+        afterAffectedSelect = null;
+    };
+    const result = await User.deleteUser(admin, { now: NOW });
+    assert.equal(result.notificationsSent, 1, 'only the still-active booking is reported');
+    assert.equal(notesFor(p1).length, 0, 'the self-cancelling player gets no admin-deletion notice');
+    assert.equal(notesFor(p2).length, 1);
+});
+
+test('createForBookings with onlyStatuses skips other statuses; repeating adds nothing', async () => {
+    const live = addBooking(p1, 'pending', 9);
+    const gone = addBooking(p2, 'cancelled', 10);
+    const client = await fakePool.connect();
+    const opts = { type: Notification.TYPE_CANCELLED, event: 'cancelled' };
+    assert.equal(await Notification.createForBookings(client, [live.id, gone.id], { ...opts, onlyStatuses: ['pending', 'approved'] }), 1);
+    assert.equal(await Notification.createForBookings(client, [live.id], { ...opts, onlyStatuses: ['pending'] }), 0);
+    // Without the filter (approval's already-cancelled competitors) it still writes.
+    assert.equal(await Notification.createForBookings(client, [gone.id], opts), 1);
+});
+
+// ---- review fixes: every unread notification is reachable ----------------------------------------
+function seedNotifications(recipient, count) {
+    // created_at ascends with the index, so index 0 is the OLDEST (and the only unread one).
+    for (let i = 0; i < count; i += 1) {
+        db.notifications.push({
+            id: id('n'), recipient_id: recipient, booking_id: id('b'), type: 'booking_cancelled',
+            message: `message ${i}`, is_read: i !== 0, created_at: ++seq,
+        });
+    }
+}
+
+test('paging reaches an old unread notification beyond the first 50, with no repeats or gaps', async () => {
+    seedNotifications(p1, 120);
+    const first = await call(notificationController.listMyNotifications, { user: { id: p1 } });
+    assert.equal(first.body.notifications.length, 50);
+    assert.equal(first.body.hasMore, true);
+    assert.equal(first.body.unreadCount, 1, 'count covers all rows');
+    assert.ok(first.body.notifications.every((n) => n.is_read), 'the unread one is NOT on page 1');
+
+    const seen = [...first.body.notifications];
+    let page = first;
+    while (page.body.hasMore) {
+        const before = page.body.notifications[page.body.notifications.length - 1].id;
+        page = await call(notificationController.listMyNotifications, { query: { before }, user: { id: p1 } });
+        assert.equal(page.status, 200);
+        seen.push(...page.body.notifications);
+    }
+    assert.equal(seen.length, 120);
+    assert.equal(new Set(seen.map((n) => n.id)).size, 120, 'no notification repeated');
+    assert.equal(seen[seen.length - 1].is_read, false, 'the oldest, unread one is reachable');
+    assert.equal(page.body.hasMore, false);
+});
+
+test('page size is clamped, an exactly-full last page claims no more, and an empty inbox is empty', async () => {
+    seedNotifications(p1, 100);
+    const big = await call(notificationController.listMyNotifications, { query: { limit: '1000' }, user: { id: p1 } });
+    assert.equal(big.body.notifications.length, 100, 'limit capped at 100');
+    assert.equal(big.body.hasMore, false, 'exactly 100 rows is not "more"');
+    const small = await call(notificationController.listMyNotifications, { query: { limit: '-5' }, user: { id: p1 } });
+    assert.equal(small.body.notifications.length, 1, 'limit floored at 1');
+    assert.equal(small.body.hasMore, true);
+    assert.deepEqual(
+        (await call(notificationController.listMyNotifications, { user: { id: p3 } })).body,
+        { notifications: [], unreadCount: 0, hasMore: false }
+    );
+});
+
+test('a malformed cursor is 400; another user\'s notification id reveals nothing', async () => {
+    seedNotifications(p1, 3);
+    seedNotifications(p2, 3);
+    const bad = await call(notificationController.listMyNotifications, { query: { before: 'nope' }, user: { id: p1 } });
+    assert.equal(bad.status, 400);
+    const theirs = db.notifications.find((n) => n.recipient_id === p2).id;
+    const probe = await call(notificationController.listMyNotifications, { query: { before: theirs }, user: { id: p1 } });
+    assert.equal(probe.status, 200);
+    assert.deepEqual(probe.body.notifications, [], 'reveals nothing about another user\'s data');
 });

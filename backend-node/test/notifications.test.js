@@ -173,8 +173,12 @@ test('admin deletion notifies only future pending/approved bookings; messages an
     const beforeCompetitor = (await inbox(competitor)).notifications.length; // the approval notice
     assert.ok(future.body.booking.id);
 
-    deletedIds.add(admin.user.id);
     const result = await User.deleteUser(admin.user.id);
+    // Only now is the account known to be gone; if deleteUser threw, afterEach
+    // still cleans it up. (Registered before the assertions so a failing
+    // assertion below cannot skip the "already deleted" bookkeeping either.)
+    assert.ok(result, 'deleteUser removed the account');
+    deletedIds.add(admin.user.id);
     assert.equal(result.notificationsSent, 2);
 
     // Court and bookings are gone, but the messages still read correctly.
@@ -187,7 +191,8 @@ test('admin deletion notifies only future pending/approved bookings; messages an
 
 test('admin deletion boundary: a booking ending exactly now is excluded, one ending later is included', async () => {
     await book(player, 9, FUTURE);
-    deletedIds.add(admin.user.id);
+    // The admin stays in the cleanup list: this test only probes inside a
+    // transaction it rolls back, so afterEach deletes the account for real.
     // 09:00-10:00 Manila: at 10:00 sharp it has ended; one second earlier it has not.
     const exact = await pool.connect();
     try {
@@ -199,14 +204,63 @@ test('admin deletion boundary: a booking ending exactly now is excluded, one end
         await exact.query('ROLLBACK'); // leave no trace; the real deletion happens next
         exact.release();
     }
-    deletedIds.delete(admin.user.id);
+});
+
+test('an in-flight player cancellation is not reported as an admin account deletion', async () => {
+    const mine = await book(player, 9, FUTURE);
+    await book(competitor, 10, FUTURE);
+    // Stand in for the player's cancel request: updated, not yet committed.
+    const cancelling = await pool.connect();
+    let committed = false;
+    try {
+        await cancelling.query('BEGIN');
+        await cancelling.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [mine.body.booking.id]);
+        let finished = false;
+        const deletion = User.deleteUser(admin.user.id).then((r) => { finished = true; return r; });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        assert.equal(finished, false, 'deletion waits on the row lock instead of reading stale state');
+        await cancelling.query('COMMIT');
+        committed = true;
+        const result = await deletion;
+        deletedIds.add(admin.user.id);
+        assert.equal(result.notificationsSent, 1, 'only the still-active booking is reported');
+    } finally {
+        if (!committed) await cancelling.query('ROLLBACK'); // never leave the deletion blocked
+        cancelling.release();
+    }
+    assert.equal((await inbox(player)).notifications.length, 0, 'self-cancelling player gets no deletion notice');
+    assert.equal((await inbox(competitor)).notifications.length, 1);
+});
+
+test('paging reaches an unread notification older than the first page', async () => {
+    // 55 rows, one per minute; only the OLDEST is unread.
+    await pool.query(
+        `INSERT INTO notifications (recipient_id, type, message, is_read, created_at)
+         SELECT $1, 'booking_cancelled', 'message ' || n, n <> 1, NOW() - make_interval(mins => 60 - n)
+           FROM generate_series(1, 55) AS n`,
+        [player.user.id]
+    );
+    const first = (await api('/notifications?limit=50', player)).body;
+    assert.equal(first.notifications.length, 50);
+    assert.equal(first.hasMore, true);
+    assert.equal(first.unreadCount, 1);
+    assert.ok(first.notifications.every((n) => n.is_read));
+    const last = first.notifications[49].id;
+    const second = (await api(`/notifications?limit=50&before=${last}`, player)).body;
+    assert.equal(second.notifications.length, 5);
+    assert.equal(second.hasMore, false);
+    assert.equal(second.notifications.at(-1).is_read, false, 'the old unread notification is reachable');
+    // Another user's id as a cursor reveals nothing; a malformed one is rejected.
+    assert.deepEqual((await api(`/notifications?before=${last}`, competitor)).body.notifications, []);
+    assert.equal((await api('/notifications?before=nope', player)).status, 400);
 });
 
 test('deleting a player removes that player\'s own notifications', async () => {
     const booking = await book(player);
     await api(`/bookings/${booking.body.booking.id}/cancel`, admin, 'PATCH');
     assert.equal((await pool.query('SELECT 1 FROM notifications WHERE recipient_id = $1', [player.user.id])).rowCount, 1);
-    deletedIds.add(player.user.id);
-    assert.equal((await api('/auth/me', player, 'DELETE', { password })).status, 200);
+    const deletion = await api('/auth/me', player, 'DELETE', { password });
+    if (deletion.status === 200) deletedIds.add(player.user.id); // only once it is really gone
+    assert.equal(deletion.status, 200);
     assert.equal((await pool.query('SELECT 1 FROM notifications WHERE recipient_id = $1', [player.user.id])).rowCount, 0);
 });

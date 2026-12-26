@@ -34,10 +34,15 @@ const DEFAULT_LIST_LIMIT = 50;
  *
  * @param {object} client - checked-out pg client inside BEGIN..COMMIT
  * @param {string[]} bookingIds - bookings whose owners are to be notified
- * @param {{type: string, event: string, reason?: string}} details
+ * `onlyStatuses` (optional) re-checks each booking's CURRENT status inside the
+ * insert itself, so a booking that changed state after the caller chose it
+ * (e.g. a player cancelled it a moment ago) is skipped rather than reported
+ * with the wrong cause.
+ *
+ * @param {{type: string, event: string, reason?: string, onlyStatuses?: string[]}} details
  * @returns {Promise<number>} how many notifications were created
  */
-async function createForBookings(client, bookingIds, { type, event, reason = null }) {
+async function createForBookings(client, bookingIds, { type, event, reason = null, onlyStatuses = null }) {
     if (!bookingIds || bookingIds.length === 0) return 0;
 
     const result = await client.query(
@@ -52,8 +57,9 @@ async function createForBookings(client, bookingIds, { type, event, reason = nul
            FROM bookings b
            JOIN courts c ON c.id = b.court_id
           WHERE b.id = ANY($1::uuid[])
+            AND ($5::text[] IS NULL OR b.status = ANY($5::text[]))
          ON CONFLICT (booking_id, type) DO NOTHING`,
-        [bookingIds, type, event, reason]
+        [bookingIds, type, event, reason, onlyStatuses]
     );
 
     return result.rowCount;
@@ -71,6 +77,14 @@ async function createForBookings(client, bookingIds, { type, event, reason = nul
  * @returns {Promise<number>} how many players were notified
  */
 async function notifyOwnersOfDeletedAdminCourts(client, adminId, { now = null } = {}) {
+    // FOR UPDATE OF b locks the booking rows we are about to report. A player
+    // cancelling one of them concurrently must wait for this transaction (and
+    // then finds the booking deleted), or have committed BEFORE we look, in
+    // which case Postgres re-checks the status filter below and skips it. Either
+    // way nobody is told "the admin deleted their account" about a booking they
+    // cancelled themselves. Lock order is court rows (taken by deleteUser) then
+    // booking rows, the same as approval; cancellation only ever takes one
+    // booking row, so no lock cycle is possible.
     const affected = await client.query(
         `SELECT b.id
            FROM bookings b
@@ -79,7 +93,8 @@ async function notifyOwnersOfDeletedAdminCourts(client, adminId, { now = null } 
             AND b.booked_by <> $1
             AND b.status IN ('pending', 'approved')
             AND b.booking_date + make_interval(hours => b.start_hour + 1)
-                > (COALESCE($3::timestamptz, NOW()) AT TIME ZONE $2::text)`,
+                > (COALESCE($3::timestamptz, NOW()) AT TIME ZONE $2::text)
+            FOR UPDATE OF b`,
         [adminId, BOOKING_TIME_ZONE, now]
     );
 
@@ -87,29 +102,42 @@ async function notifyOwnersOfDeletedAdminCourts(client, adminId, { now = null } 
         type: TYPE_CANCELLED,
         event: 'cancelled',
         reason: 'the court admin deleted their account, so this court is no longer available',
+        // Belt and braces with the row lock above: the insert re-checks status.
+        onlyStatuses: ['pending', 'approved'],
     });
 }
 
 /**
- * The caller's own notifications, newest first, plus their total unread count
- * in the same statement (one consistent snapshot). The count covers ALL unread
- * rows, not just the page returned. Empty result => unreadCount 0.
+ * One page of the caller's own notifications, newest first, plus their TOTAL
+ * unread count (all unread rows, not just this page) and whether older ones
+ * exist. Empty result => unreadCount 0, hasMore false.
+ *
+ * Paging is keyset-based: `before` is the id of the last notification the
+ * client already has, and the page continues strictly after it in
+ * (created_at, id) order. Unlike OFFSET, notifications arriving meanwhile can
+ * neither repeat nor skip rows, so every unread item is reachable (FR-13).
+ * The cursor lookup is scoped to the caller, so another user's id is just an
+ * unknown cursor and yields an empty page.
  */
-async function listForUser(userId, limit = DEFAULT_LIST_LIMIT) {
+async function listForUser(userId, { limit = DEFAULT_LIST_LIMIT, before = null } = {}) {
     const safeLimit = Math.min(Math.max(parseInt(limit, 10) || DEFAULT_LIST_LIMIT, 1), MAX_LIST_LIMIT);
+    // Ask for one extra row: its presence tells us there is another page.
     const result = await pool.query(
-        `SELECT id, type, message, is_read, created_at,
-                (COUNT(*) FILTER (WHERE NOT is_read) OVER ())::int AS unread_count
+        `SELECT id, type, message, is_read, created_at
            FROM notifications
           WHERE recipient_id = $1
+            AND ($3::uuid IS NULL
+                 OR (created_at, id) < (SELECT created_at, id FROM notifications
+                                         WHERE id = $3::uuid AND recipient_id = $1))
           ORDER BY created_at DESC, id DESC
           LIMIT $2`,
-        [userId, safeLimit]
+        [userId, safeLimit + 1, before]
     );
 
-    const unreadCount = result.rows.length ? result.rows[0].unread_count : 0;
-    const notifications = result.rows.map(({ unread_count, ...rest }) => rest);
-    return { notifications, unreadCount };
+    const hasMore = result.rows.length > safeLimit;
+    const notifications = result.rows.slice(0, safeLimit);
+    const unreadCount = await countUnread(userId);
+    return { notifications, unreadCount, hasMore };
 }
 
 async function countUnread(userId) {

@@ -3769,7 +3769,75 @@
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "pm.test('response shape', () => {",
                   "const body = pm.response.json();",
-                  "pm.expect(body).to.eql({ notifications: [], unreadCount: 0 });",
+                  "pm.expect(body).to.eql({ notifications: [], unreadCount: 0, hasMore: false });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Notifications - Malformed Cursor",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications?before=not-a-uuid",
+            "description": "PR-33 / FR-13. A malformed paging cursor is rejected with 400.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13: the paging cursor must be a notification id.",
+                  "pm.test('status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json()).to.have.property('error');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Notifications - Another Player's Cursor Reveals Nothing",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/notifications?before={{notificationId}}",
+            "description": "PR-33 / FR-13. Using another player's notification id as a cursor yields an empty page, not their data.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-33 / FR-13, NFR-03: ownership also covers the paging cursor.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json()).to.eql({ notifications: [], unreadCount: 0, hasMore: false });",
                   "});"
                 ]
               }
