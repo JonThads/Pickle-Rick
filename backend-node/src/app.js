@@ -14,6 +14,7 @@ const authRoutes = require('./routes/authRoutes');
 const courtRoutes = require('./routes/courtRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
 const itemRoutes = require('./routes/itemRoutes');
+const healthRoutes = require('./routes/healthRoutes');
 const errorHandler = require('./middleware/errorHandler');
 const { client, metricsMiddleware } = require('./metrics'); 
 
@@ -28,9 +29,9 @@ app.use(metricsMiddleware);
 // Uploaded profile photos - written here by middleware/upload.js.
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
-// Simple health check - useful for Docker healthchecks and k6
-// confirming the server is up while you're developing.
-app.get('/health', (req, res) => res.json({ status: 'ok' }));
+// PR-83: /health (liveness) and /ready (database readiness). Mounted without
+// a path prefix so the endpoints stay unversioned and unauthenticated.
+app.use(healthRoutes);
 
 // Prometheus scrape endpoint. Must come before the 404 handler below,
 // or Prometheus scrapes a 404 body every 5s instead of real metrics.

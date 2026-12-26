@@ -54,7 +54,7 @@ folders depend on accounts, tokens and resources created earlier.
 
 | Folder | Coverage / requirement traces |
 | --- | --- |
-| Smoke | Health and Prometheus response contracts |
+| Smoke | Health, Readiness (successful `/ready` only; the 503 path is not simulated) and Prometheus response contracts (PR-83) |
 | Auth | Register/login for both roles, duplicate/invalid/missing input, unauthenticated access, profile update, multipart photo upload/retrieval, password-confirmed deletion and stale tokens (BR-01/02/08, FR-01/12, UC-01/02/06) |
 | Court Management | Manual/auto creation, duplicate name, role checks, owned lists, location filter, 24-slot availability (BR-04/05, FR-02, UC-03) |
 | Player Bookings | Auto/manual creation, duplicate own request, approved-slot conflict, missing input, own list, foreign cancellation rejection (BR-03/06, FR-03–06) |

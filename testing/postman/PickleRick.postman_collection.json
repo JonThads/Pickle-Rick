@@ -30,7 +30,41 @@
                   "// PR-35 / NFR-03: verify the contract before using any response as test setup.",
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "pm.test('response shape', () => {",
-                  "pm.expect(pm.response.json()).to.eql({status:'ok'});",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.status).to.eql('ok');",
+                  "pm.expect(body).to.have.all.keys('status', 'version', 'commit', 'env');",
+                  "['version', 'commit', 'env'].forEach((key) => pm.expect(body[key]).to.be.a('string').and.not.empty);",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Readiness",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "noauth"
+            },
+            "url": "{{baseUrl}}/ready",
+            "description": "PR-83. Readiness smoke: the database answers SELECT 1. Failure (503 unavailable) is not simulated here."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-83: successful readiness contract.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.status).to.eql('ready');",
+                  "pm.expect(body).to.have.all.keys('status', 'version', 'commit', 'env');",
+                  "['version', 'commit', 'env'].forEach((key) => pm.expect(body[key]).to.be.a('string').and.not.empty);",
                   "});",
                   ""
                 ]
