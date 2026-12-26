@@ -17,6 +17,8 @@
 export function createAuthSession({ api, storage, key, apply }) {
   let generation = 0;
   let disposed = false;
+  // The token whose user is (or is being) shown. updateUser() compares against it.
+  let currentToken = storage.getItem(key);
 
   function emit(patch) {
     if (!disposed) apply(patch);
@@ -25,6 +27,7 @@ export function createAuthSession({ api, storage, key, apply }) {
   /** Identify whoever `token` belongs to. Supersedes any lookup in flight. */
   function identify(token) {
     const run = ++generation;
+    currentToken = token;
     emit({ user: null, token, loading: true }); // never keep showing the previous account
     api
       .me(token)
@@ -45,6 +48,7 @@ export function createAuthSession({ api, storage, key, apply }) {
       const stored = storage.getItem(key);
       if (!stored) {
         generation++;
+        currentToken = null;
         emit({ user: null, token: null, loading: false });
         return;
       }
@@ -55,6 +59,7 @@ export function createAuthSession({ api, storage, key, apply }) {
       const next = storage.getItem(key);
       if (!next) {
         generation++;
+        currentToken = null;
         emit({ user: null, token: null, loading: false });
         return;
       }
@@ -62,13 +67,26 @@ export function createAuthSession({ api, storage, key, apply }) {
     },
     login(user, token) {
       generation++; // any pending lookup is now out of date
+      currentToken = token;
       storage.setItem(key, token);
       emit({ user, token, loading: false });
     },
     logout() {
       generation++;
+      currentToken = null;
       storage.removeItem(key);
       emit({ user: null, token: null, loading: false });
+    },
+    /**
+     * Replace the displayed user with a fresh copy (e.g. after a profile save).
+     * `forToken` is the token the request was made under. If the session has
+     * changed since (another tab switched account, logout), the answer belongs
+     * to an old account and is dropped. Returns whether it was applied.
+     */
+    updateUser(forToken, user) {
+      if (disposed || !forToken || forToken !== currentToken) return false;
+      emit({ user });
+      return true;
     },
     /** The provider unmounted: apply nothing further. */
     dispose() {

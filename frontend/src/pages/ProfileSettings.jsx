@@ -11,7 +11,7 @@ import Avatar from '../components/Avatar.jsx';
  * both only fire if that section actually changed.
  */
 export default function ProfileSettings() {
-  const { user, setUser, logout } = useAuth();
+  const { user, token, updateUser, logout } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ fullName: user?.full_name || '', location: user?.location || '' });
   const [photoFile, setPhotoFile] = useState(null);
@@ -44,12 +44,19 @@ export default function ProfileSettings() {
     setError(null);
     setSuccess(false);
     setSaving(true);
+    // PR-33: the whole save belongs to the login session it started in. Both
+    // requests carry THIS token (not whatever another tab has stored since), and
+    // the result is shown only if that session is still the active one.
+    const sessionToken = token;
     try {
-      let latest = await api.updateProfile(form);
+      let latest = await api.updateProfile(form, sessionToken);
       if (photoFile) {
-        latest = await api.uploadPhoto(photoFile);
+        latest = await api.uploadPhoto(photoFile, sessionToken);
       }
-      setUser(latest.user);
+      if (!updateUser(sessionToken, latest.user)) {
+        setError('Your login changed in another tab while saving. The change was applied to the account you were editing; reload to see the current account.');
+        return;
+      }
       setSuccess(true);
       setPhotoFile(null);
     } catch (err) {
@@ -79,7 +86,7 @@ export default function ProfileSettings() {
     setDeleteError(null);
     setDeleting(true);
     try {
-      await api.deleteAccount(deletePassword);
+      await api.deleteAccount(deletePassword, token);
       navigate('/', { replace: true });
       logout();
     } catch (err) {

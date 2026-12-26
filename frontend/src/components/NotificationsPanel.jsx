@@ -5,7 +5,7 @@ import { createNotificationsController } from '../utils/notificationsController.
 
 const INITIAL_STATE = {
   status: 'loading', errorMessage: '', notifications: [], unreadCount: 0, hasMore: false,
-  loadingMore: false, moreError: '', markingId: null, actionError: '', refreshError: '',
+  loadingMore: false, refreshing: false, moreError: '', markingId: null, actionError: '', refreshError: '',
 };
 
 /**
@@ -48,7 +48,7 @@ export default function NotificationsPanel() {
 
   const {
     status, errorMessage, notifications, unreadCount, hasMore,
-    loadingMore, moreError, markingId, actionError, refreshError,
+    loadingMore, refreshing, moreError, markingId, actionError, refreshError,
   } = state;
   const load = () => controller?.load();
   const loadMore = () => controller?.loadMore();
@@ -157,7 +157,7 @@ export default function NotificationsPanel() {
                   type="button"
                   className="secondary"
                   style={{ marginTop: '0.75rem' }}
-                  disabled={loadingMore}
+                  disabled={loadingMore || refreshing}
                   onClick={loadMore}
                 >
                   {loadingMore ? 'Loading…' : moreError ? 'Try again' : 'Load older notifications'}

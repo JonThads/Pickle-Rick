@@ -44,9 +44,11 @@ async function request(path, { method = 'GET', body, auth = true, token: explici
  * file. Deliberately skips the Content-Type header: the browser sets it
  * itself, including the multipart boundary, which we can't set by hand.
  */
-async function requestFormData(path, formData) {
+async function requestFormData(path, formData, explicitToken) {
   const headers = {};
-  const token = localStorage.getItem('pickleRickToken');
+  // Same rule as request(): a caller-supplied token pins the upload to the
+  // session that started it instead of whatever another tab stored since.
+  const token = explicitToken ?? localStorage.getItem('pickleRickToken');
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(`${BASE_URL}${path}`, { method: 'POST', headers, body: formData });
@@ -63,16 +65,16 @@ export const api = {
   register: (payload) => request('/api/auth/register', { method: 'POST', body: payload, auth: false }),
   login: (payload) => request('/api/auth/login', { method: 'POST', body: payload, auth: false }),
   me: (token) => request('/api/auth/me', { token }),
-  updateProfile: (payload) => request('/api/auth/me', { method: 'PATCH', body: payload }),
-  uploadPhoto: (file) => {
+  updateProfile: (payload, token) => request('/api/auth/me', { method: 'PATCH', body: payload, token }),
+  uploadPhoto: (file, token) => {
     const formData = new FormData();
     formData.append('photo', file);
-    return requestFormData('/api/auth/me/photo', formData);
+    return requestFormData('/api/auth/me/photo', formData, token);
   },
   // BR-08 / FR-12 / UC-06. The password goes in the body because the backend
   // re-confirms it before deleting - holding a valid token isn't enough
   // authority for something irreversible.
-  deleteAccount: (password) => request('/api/auth/me', { method: 'DELETE', body: { password } }),
+  deleteAccount: (password, token) => request('/api/auth/me', { method: 'DELETE', body: { password }, token }),
 
   listCourts: (location) => request(`/api/courts?location=${encodeURIComponent(location)}`),
   listMyCourts: () => request('/api/courts/mine'),

@@ -69,13 +69,15 @@ test('a list that started during the mutation is also dropped (it may predate it
 test('mark-all-read is not undone by an older list or an older page', async () => {
   const api = makeApi();
   const c = await loaded(api);
-  const refresh = c.load();
+  // The older page goes out BEFORE the refresh: loadMore() now refuses to start
+  // while a first-page refresh is in flight (QA review, see notificationsPaging.test.js).
   const older = c.loadMore();
+  const refresh = c.load();
   const all = c.markAllRead();
   take(api, 3).resolve({ updated: 2, unreadCount: 0 });
   await all;
-  take(api, 1).resolve({ notifications: [note(1), note(2)], unreadCount: 2, hasMore: true });
-  take(api, 2).resolve({ notifications: [note(3)], unreadCount: 2, hasMore: false });
+  take(api, 2).resolve({ notifications: [note(1), note(2)], unreadCount: 2, hasMore: true });
+  take(api, 1).resolve({ notifications: [note(3)], unreadCount: 2, hasMore: false });
   await Promise.all([refresh, older]);
   const s = c.getState();
   assert.equal(s.unreadCount, 0);

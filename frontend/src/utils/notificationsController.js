@@ -24,6 +24,7 @@
 export function createNotificationsController(api, token) {
   let disposed = false;
   let version = 0;
+  let loadsInFlight = 0; // first-page loads not answered yet (see loadMore)
   const listeners = new Set();
 
   let state = {
@@ -34,6 +35,7 @@ export function createNotificationsController(api, token) {
     unreadCount: 0,
     hasMore: false,
     loadingMore: false,
+    refreshing: false, // a first-page load is in flight; older pages must wait
     moreError: '',
     markingId: null, // a notification id, 'all', or null
     actionError: '',
@@ -48,9 +50,10 @@ export function createNotificationsController(api, token) {
   /** Loads the FIRST (newest) page, replacing whatever was shown. */
   async function load() {
     const started = ++version;
+    loadsInFlight++;
     // Keep showing the previous list while refreshing; only the very first load
     // (or a retry after an error) shows the loading state.
-    if (state.status !== 'ready') set({ status: 'loading' });
+    set(state.status !== 'ready' ? { status: 'loading', refreshing: true } : { refreshing: true });
     try {
       const data = await api.listNotifications(undefined, token);
       if (disposed || started !== version) return;
@@ -74,20 +77,30 @@ export function createNotificationsController(api, token) {
         return;
       }
       set({ errorMessage: err.message, status: 'error' });
+    } finally {
+      loadsInFlight--;
+      set({ refreshing: loadsInFlight > 0 });
     }
   }
 
   /** Appends the next older page, continuing after the last notification shown. */
   async function loadMore() {
     const last = state.notifications[state.notifications.length - 1];
-    if (!last || state.loadingMore) return;
+    // A first-page refresh in flight will replace the list, so an older-page
+    // request made now would continue after a cursor that may no longer belong
+    // to the list on screen and could skip items (an unread one included).
+    // The panel disables the button meanwhile; this guard covers any caller.
+    if (!last || state.loadingMore || loadsInFlight > 0) return;
     const started = version;
     set({ loadingMore: true, moreError: '' });
     try {
       const data = await api.listNotifications(last.id, token);
       if (disposed) return;
-      if (started !== version) {
-        set({ loadingMore: false }); // superseded: drop the page, allow a retry
+      const current = state.notifications[state.notifications.length - 1];
+      if (started !== version || !current || current.id !== last.id) {
+        // Superseded, or the list no longer ends at our cursor: drop the page
+        // and allow a retry.
+        set({ loadingMore: false });
         return;
       }
       const seen = new Set(state.notifications.map((n) => n.id));
