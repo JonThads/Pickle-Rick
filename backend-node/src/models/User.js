@@ -130,7 +130,24 @@ async function updateUser(id, { fullName, location, photoUrl } = {}) {
  *   such user existed
  */
 
-async function deleteUser(id, { now = null } = {}) {
+// PR-33: deletion now locks courts and bookings and writes notifications for
+// other players, so it can deadlock with one of those players deleting their
+// own account at the same moment. PostgreSQL then aborts one side with 40P01,
+// having changed nothing, so that side is simply run again.
+const DEADLOCK = '40P01';
+const DELETE_ATTEMPTS = 3;
+
+async function deleteUser(id, options) {
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            return await deleteUserOnce(id, options);
+        } catch (err) {
+            if (err.code !== DEADLOCK || attempt >= DELETE_ATTEMPTS) throw err;
+        }
+    }
+}
+
+async function deleteUserOnce(id, { now = null } = {}) {
     // A transaction needs one dedicated connection for every statement -
     // pool.query() may hand out a DIFFERENT pooled connection each call, and
     // BEGIN on one connection means nothing to the next. So check one out.

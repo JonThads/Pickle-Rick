@@ -108,15 +108,18 @@ test('failure while writing a notification rolls the approval back', async () =>
     const winner = await book(player);
     await book(competitor);
     const originalConnect = pool.connect;
-    pool.connect = async function (...args) {
-        const client = await originalConnect.apply(this, args);
-        const query = client.query;
-        const release = client.release;
-        client.query = function (sql, ...rest) {
-            return /INSERT INTO notifications/.test(sql) ? query.call(this, 'SELECT 1 / 0') : query.call(this, sql, ...rest);
-        };
-        client.release = function (...r) { client.query = query; client.release = release; return release.apply(this, r); };
-        return client;
+    pool.connect = function (...args) {
+        // pool.query() calls connect(callback) itself: leave that path alone.
+        if (args.length) return originalConnect.apply(this, args);
+        return originalConnect.apply(this).then((client) => {
+            const query = client.query;
+            const release = client.release;
+            client.query = function (sql, ...rest) {
+                return /INSERT INTO notifications/.test(sql) ? query.call(this, 'SELECT 1 / 0') : query.call(this, sql, ...rest);
+            };
+            client.release = function (...r) { client.query = query; client.release = release; return release.apply(this, r); };
+            return client;
+        });
     };
     let failure;
     try {

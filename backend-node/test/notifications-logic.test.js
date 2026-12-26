@@ -594,3 +594,25 @@ test('a malformed cursor is 400; another user\'s notification id reveals nothing
     assert.equal(probe.status, 200);
     assert.deepEqual(probe.body.notifications, [], 'reveals nothing about another user\'s data');
 });
+
+test('account deletion chosen as a deadlock victim is run again and notifies once', async () => {
+    let aborted = 0;
+    afterAffectedSelect = () => {
+        if (aborted++ === 0) throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    };
+    const result = await User.deleteUser(admin, { now: NOW });
+    assert.equal(aborted, 2, 'the transaction ran a second time');
+    assert.ok(result);
+    const types = db.notifications.map((n) => n.booking_id);
+    assert.equal(new Set(types).size, types.length, 'no duplicate notifications');
+});
+
+test('a deletion that keeps deadlocking gives up and reports the error', async () => {
+    let attempts = 0;
+    afterAffectedSelect = () => {
+        attempts += 1;
+        throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    };
+    await assert.rejects(User.deleteUser(admin, { now: NOW }), /deadlock/);
+    assert.equal(attempts, 3);
+});
