@@ -149,8 +149,8 @@ test('a failed mark-as-read keeps the list and reports the error; retry works', 
   assert.equal(c.getState().actionError, 'boom');
   assert.equal(c.getState().unreadCount, 2);
   assert.equal(c.getState().notifications[0].is_read, false);
-  const retry = c.markRead(note(1));
-  take(api, 2).resolve({ unreadCount: 1 });
+  const retry = c.markRead(note(1)); // call 2 was the reload after the failure
+  take(api, 3).resolve({ unreadCount: 1 });
   await retry;
   assert.equal(c.getState().actionError, '');
   assert.equal(c.getState().unreadCount, 1);
@@ -275,4 +275,20 @@ test('a refresh dropped by a FAILED mark-as-read is fetched again too', async ()
   await tick();
   assert.equal(c.getState().notifications.length, 3);
   assert.equal(c.getState().actionError, 'offline');
+});
+
+test('a late mark-as-read reply cannot leave an older unread count, even after a refresh finished', async () => {
+  const api = makeApi();
+  const c = await loaded(api);
+  const marking = c.markRead(note(1)); // server answers "1 unread", slowly
+  const refresh = c.load(); // notification 3 has arrived; this completes first
+  take(api, 2).resolve({ notifications: [note(3), note(1, true), note(2)], unreadCount: 2, hasMore: false });
+  await refresh;
+  take(api, 1).resolve({ unreadCount: 1 }); // the older count lands last
+  await marking;
+  assert.equal(api.calls.length, 4, 'the list is asked for again');
+  take(api, 3).resolve({ notifications: [note(3), note(1, true), note(2)], unreadCount: 2, hasMore: false });
+  await tick();
+  assert.equal(c.getState().unreadCount, 2);
+  assert.equal(c.getState().notifications.length, 3);
 });

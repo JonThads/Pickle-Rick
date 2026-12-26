@@ -18,8 +18,11 @@
 //     starts and when a mark-as-read starts AND finishes. A list response (first
 //     page or older page) is applied only if the version is still the one it
 //     started with; otherwise it may describe the world from before the
-//     mutation and is dropped. The unread count after a mutation always comes
-//     from the server's reply to that mutation.
+//     mutation and is dropped.
+//
+//  3. THE SERVER SETTLES EVERY MUTATION. A mutation's reply may arrive late and
+//     carry an older unread count than the screen already had, so after every
+//     mark-as-read (successful or not) the list and count are fetched again.
 
 export function createNotificationsController(api, token) {
   let disposed = false;
@@ -117,33 +120,24 @@ export function createNotificationsController(api, token) {
   }
 
   // Shared by markRead / markAllRead.
-  async function mutate(markingId, call, applyToList, reloadAfter = false) {
+  async function mutate(markingId, call, applyToList) {
     if (state.markingId !== null) return; // one mutation at a time (buttons are disabled too)
-    // A list load in flight now is about to be discarded, and may be the only
-    // one carrying a newly arrived notification: it has to be asked for again.
-    const interrupted = loadsInFlight > 0;
     ++version; // any list request already in flight is now stale
     set({ markingId, actionError: '' });
     try {
       const data = await call();
       if (disposed) return;
-      const reload = reloadAfter || interrupted || loadsInFlight > 0;
       ++version; // ...and so is one that started while we were waiting
       set({
         notifications: state.notifications.map(applyToList),
         unreadCount: data.unreadCount,
         markingId: null,
       });
-      // Mark-all can only vouch for what the server had when it ran. Anything
-      // that arrived since may be on screen as unread (or not yet), so take the
-      // authoritative list instead of trusting the local edit. load() reports
-      // its own failure through refreshError, so it is not awaited here.
-      if (reload) load();
+      load(); // reports its own failure through refreshError, so not awaited
     } catch (err) {
       if (disposed) return;
       set({ actionError: err.message, markingId: null });
-      // The mutation failed, but it still discarded any load that overlapped it.
-      if (interrupted || loadsInFlight > 0) load();
+      load(); // it may still have discarded a load that overlapped it
     }
   }
 
@@ -163,8 +157,7 @@ export function createNotificationsController(api, token) {
     return mutate(
       'all',
       () => api.markAllNotificationsRead(token),
-      (n) => (coveredIds.has(n.id) ? { ...n, is_read: true } : n),
-      true
+      (n) => (coveredIds.has(n.id) ? { ...n, is_read: true } : n)
     );
   };
 
