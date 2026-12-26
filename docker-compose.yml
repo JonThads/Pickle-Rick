@@ -37,6 +37,7 @@ services:
     ports:
       - '127.0.0.1:4000:4000'
     environment:
+      NODE_ENV: development
       PORT: 4000
       DATABASE_URL: postgresql://pickle_rick:pickle_rick_pw@postgres:5432/pickle_rick
       JWT_SECRET: local_dev_secret_change_me
