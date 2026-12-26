@@ -106,6 +106,7 @@ Timeouts:
 - Pool connection timeout: 2 s (applies to all requests that use the pool).
 - Readiness statement timeout: 2 s, set with `SET LOCAL` inside a transaction so it never applies to ordinary queries.
 - Overall readiness deadline: 5 s from when the request reaches the handler; exactly one response is sent, and a connection that arrives after the deadline is released without running the query.
+- Concurrent `/ready` requests share one in-flight database check (at most one pooled connection, torn down after 5 s), and a connection `error` event during the check returns a single `503` rather than crashing the process.
 
 ---
 
