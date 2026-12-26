@@ -10,7 +10,8 @@ FROM node:20-alpine
 WORKDIR /usr/src/app
 
 COPY package*.json ./
-RUN npm install
+# PR-121: install the exact versions pinned in package-lock.json
+RUN npm ci
 
 COPY . .
 
