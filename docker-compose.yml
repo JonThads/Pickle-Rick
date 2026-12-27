@@ -42,6 +42,7 @@ services:
       DATABASE_URL: postgresql://pickle_rick:pickle_rick_pw@postgres:5432/pickle_rick
       JWT_SECRET: local_dev_secret_change_me
       JWT_EXPIRES_IN: 7d
+      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
     volumes:
       - ./backend-node:/usr/src/app
       - /usr/src/app/node_modules # keeps the container's own node_modules (don't overwrite with host's)
