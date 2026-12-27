@@ -15,7 +15,7 @@ Documents are grouped by purpose, regardless of which tool wrote them.
 | Location | Purpose |
 | --- | --- |
 | [requirements/](requirements/) | Product requirements and rules, with stable BR/FR/NFR/UC IDs |
-| [workflow/](workflow/) | [Codex workflow](workflow/CODEX-INSTRUCTIONS.md) and [shared conventions / Claude workflow](workflow/claude-instructions.md) |
+| [workflow/](workflow/) | [Codex workflow](workflow/CODEX-INSTRUCTIONS.md) and [shared conventions / Claude workflow](workflow/claude-instructions.md); [bug report template](workflow/bug-report-template.md) for filing and retesting defects |
 | [planning/](planning/) | Direction, delivery rationale, active plans, and proposals |
 | [verification/](verification/) | Dated checks, results, failures, cleanup, and limitations |
 | [archive/](archive/) | Historical plans and designs retained for their decisions and execution history |
