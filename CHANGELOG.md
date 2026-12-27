@@ -19,6 +19,7 @@ _History backfilled from Git through `1a5c86e`; subsequent completed changes acc
 
 ### Changed
 
+- The backend now refuses to start, naming the variable, when `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN` or `PORT` is missing or invalid, and rejects weak or default secrets unless `NODE_ENV=development` ([PR-52](https://pickle-rick.atlassian.net/browse/PR-52)). **Action needed:** add `NODE_ENV=development` to an existing local `backend-node/.env`.
 - Approving a booking now only works on a pending booking: repeating an approval, or approving a competitor that was already cancelled, returns `409` instead of succeeding again, which prevents duplicate notifications. Cancelling now runs in one transaction that changes only a not-yet-cancelled booking; repeating a cancel is still `200` but changes and notifies nothing ([PR-33](https://pickle-rick.atlassian.net/browse/PR-33)).
 - Commit `frontend/package-lock.json` and install the frontend with `npm ci` in the Development pipeline and its Docker image, so every build uses the same dependency versions ([PR-121](https://pickle-rick.atlassian.net/browse/PR-121)).
 - Renumber the Admin booking approval use case from UC-05-02 to UC-05-03 so it no longer shares an ID with the Player flow, remove the explanatory footnote, and update references in documents, code comments, the Postman collection and the test case spreadsheet. No behavior changes ([PR-59](https://pickle-rick.atlassian.net/browse/PR-59)).
