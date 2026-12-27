@@ -10,11 +10,14 @@
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
-async function request(path, { method = 'GET', body, auth = true } = {}) {
+async function request(path, { method = 'GET', body, auth = true, token: explicitToken } = {}) {
   const headers = { 'Content-Type': 'application/json' };
 
   if (auth) {
-    const token = localStorage.getItem('pickleRickToken');
+    // An explicit token pins the request to one login session (PR-33): a tab
+    // whose account was switched in another tab must not silently start
+    // acting as the new account. Otherwise use whatever is stored.
+    const token = explicitToken ?? localStorage.getItem('pickleRickToken');
     if (token) headers.Authorization = `Bearer ${token}`;
   }
 
@@ -41,9 +44,11 @@ async function request(path, { method = 'GET', body, auth = true } = {}) {
  * file. Deliberately skips the Content-Type header: the browser sets it
  * itself, including the multipart boundary, which we can't set by hand.
  */
-async function requestFormData(path, formData) {
+async function requestFormData(path, formData, explicitToken) {
   const headers = {};
-  const token = localStorage.getItem('pickleRickToken');
+  // Same rule as request(): a caller-supplied token pins the upload to the
+  // session that started it instead of whatever another tab stored since.
+  const token = explicitToken ?? localStorage.getItem('pickleRickToken');
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(`${BASE_URL}${path}`, { method: 'POST', headers, body: formData });
@@ -59,17 +64,17 @@ async function requestFormData(path, formData) {
 export const api = {
   register: (payload) => request('/api/auth/register', { method: 'POST', body: payload, auth: false }),
   login: (payload) => request('/api/auth/login', { method: 'POST', body: payload, auth: false }),
-  me: () => request('/api/auth/me'),
-  updateProfile: (payload) => request('/api/auth/me', { method: 'PATCH', body: payload }),
-  uploadPhoto: (file) => {
+  me: (token) => request('/api/auth/me', { token }),
+  updateProfile: (payload, token) => request('/api/auth/me', { method: 'PATCH', body: payload, token }),
+  uploadPhoto: (file, token) => {
     const formData = new FormData();
     formData.append('photo', file);
-    return requestFormData('/api/auth/me/photo', formData);
+    return requestFormData('/api/auth/me/photo', formData, token);
   },
   // BR-08 / FR-12 / UC-06. The password goes in the body because the backend
   // re-confirms it before deleting - holding a valid token isn't enough
   // authority for something irreversible.
-  deleteAccount: (password) => request('/api/auth/me', { method: 'DELETE', body: { password } }),
+  deleteAccount: (password, token) => request('/api/auth/me', { method: 'DELETE', body: { password }, token }),
 
   listCourts: (location) => request(`/api/courts?location=${encodeURIComponent(location)}`),
   listMyCourts: () => request('/api/courts/mine'),
@@ -89,6 +94,16 @@ export const api = {
     request(`/api/bookings/join-requests/${joinRequestId}`, { method: 'PATCH', body: { approve } }),
   listIncomingJoinRequests: () => request('/api/bookings/join-requests/incoming'),
   listOutgoingJoinRequests: () => request('/api/bookings/join-requests/outgoing'),
+
+  // PR-33 / FR-13: in-app notifications (own only; the server uses the JWT).
+  // `before` = id of the oldest notification already loaded; fetches the next page.
+  // `token` pins the call to the login session the panel was opened under.
+  listNotifications: (before, token) =>
+    request(`/api/notifications${before ? `?before=${encodeURIComponent(before)}` : ''}`, { token }),
+  markNotificationRead: (id, token) =>
+    request(`/api/notifications/${id}/read`, { method: 'PATCH', token }),
+  markAllNotificationsRead: (token) =>
+    request('/api/notifications/read-all', { method: 'PATCH', token }),
 
   listItems: (courtId) => request(`/api/courts/${courtId}/items`),
   createItem: (courtId, payload) =>

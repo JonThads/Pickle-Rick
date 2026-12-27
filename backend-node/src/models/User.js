@@ -6,6 +6,7 @@
 // query. This is deliberate for learning: you see exactly what SQL runs.
 
 const pool = require('../config/db');
+const Notification = require('./Notification');
 
 /**
  * Insert a new user (Player or Admin - see BR-02) and return the created row
@@ -117,12 +118,36 @@ async function updateUser(id, { fullName, location, photoUrl } = {}) {
  * UI copy in ProfileSettings.jsx warns "This cancels all bookings and cannot
  * be undone" - the controller re-confirms the password before calling this.
  *
+ * PR-33 / FR-13 / UC-06: for an admin, each player who loses a pending or
+ * approved booking that has not yet ended is notified INSIDE this same
+ * transaction, before the bookings are deleted (the notification text is a
+ * self-contained snapshot, so it survives the deletion). The deleted user's own
+ * notifications are removed with the account.
+ *
  * @param {string} id - the user's UUID
+ * @param {{now?: Date}} [options] - test hook to pin the clock; omit in production
  * @returns {Promise<object|null>} counts of what was removed, or null if no
  *   such user existed
  */
 
-async function deleteUser(id) {
+// PR-33: deletion now locks courts and bookings and writes notifications for
+// other players, so it can deadlock with one of those players deleting their
+// own account at the same moment. PostgreSQL then aborts one side with 40P01,
+// having changed nothing, so that side is simply run again.
+const DEADLOCK = '40P01';
+const DELETE_ATTEMPTS = 3;
+
+async function deleteUser(id, options) {
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            return await deleteUserOnce(id, options);
+        } catch (err) {
+            if (err.code !== DEADLOCK || attempt >= DELETE_ATTEMPTS) throw err;
+        }
+    }
+}
+
+async function deleteUserOnce(id, { now = null } = {}) {
     // A transaction needs one dedicated connection for every statement -
     // pool.query() may hand out a DIFFERENT pooled connection each call, and
     // BEGIN on one connection means nothing to the next. So check one out.
@@ -134,6 +159,26 @@ async function deleteUser(id) {
 
     try {
         await client.query('BEGIN');
+
+        // PR-33 / NFR-01: lock the ACCOUNT row before anything else. Creating a
+        // court inserts a row whose admin_id foreign key needs a share lock on
+        // this user row, so while we hold it FOR UPDATE a court (and so a
+        // booking on it) cannot appear between the recipient read below and the
+        // deletes - otherwise that booking would vanish with no notification.
+        // A missing row is fine: the final DELETE reports it. (A booking made by
+        // this very admin on another admin's court could deadlock with us;
+        // PostgreSQL aborts one side, which rolls back cleanly and can be retried.)
+        await client.query(`SELECT id FROM users WHERE id = $1 FOR UPDATE`, [id]);
+
+        // Then lock this admin's courts, in the same order
+        // approval and booking creation do (court lock, then booking rows). A
+        // concurrent approval/cancel/booking can then not change the set of
+        // bookings between the notification read and the delete below.
+        await client.query(`SELECT id FROM courts WHERE admin_id = $1 FOR UPDATE`, [id]);
+
+        // PR-33 / FR-13: notify affected players while their bookings still
+        // exist. Any failure throws and rolls the whole deletion back.
+        const notified = await Notification.notifyOwnersOfDeletedAdminCourts(client, id, { now });
 
         // Delete child tables before their parents, deepest first.
         const orderItems = await client.query(
@@ -160,6 +205,13 @@ async function deleteUser(id) {
                         SELECT id FROM bookings
                          WHERE booked_by = $1 OR court_id IN (${ownedCourts})
                     )`,
+            [id]
+        );
+
+        // This user's OWN notifications (the FK cascade would also do it; explicit
+        // like every other step here, and gives us a count).
+        const ownNotifications = await client.query(
+            `DELETE FROM notifications WHERE recipient_id = $1`,
             [id]
         );
 
@@ -200,6 +252,8 @@ async function deleteUser(id) {
             bookings: bookings.rowCount,
             items: items.rowCount,
             courts: courts.rowCount,
+            notificationsSent: notified,
+            notificationsRemoved: ownNotifications.rowCount,
         };
     } catch (err) {
         // Leave the database exactly as it was, then let the caller's

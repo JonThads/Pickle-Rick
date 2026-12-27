@@ -66,6 +66,7 @@ This project is only for local deployment.
 | FR-10 | Admins should have an Inventory Page where they can add, remove, and update quantities of items. |
 | FR-11 | Users should be able to log out of the program. |
 | FR-12 | Users should be able to permanently delete their own account. Deletion requires re-entering the account password, and removes every record that belongs to that user (see the Account Deletion Rules in the Business Rules document for exactly what "belongs to" covers). |
+| FR-13 | Players should receive in-app notifications about changes to their bookings that they did not make themselves. A notification is created, in the same database transaction as the change, when (a) an Admin manually approves a pending booking, (b) a booking is cancelled because the Admin approved a competing booking for the same slot, (c) an Admin cancels a Player's booking, or (d) an Admin deletes their account and a pending or approved booking on one of their Courts has not yet ended. A Player cancelling their own booking, and automatic approval on an "Auto-Approval" Court, create no notification. Each Player sees their own notifications only, with an unread count, and can mark them as read. A notification states the event, Court name, booking date, time slot and (for cancellations) the reason, and remains readable after the booking and Court are deleted. Notifications are in-app only: there is no email, push or other external delivery. Pasalo join-request notifications are a separate requirement. |
 
 ## Non-Functional Requirements
 
