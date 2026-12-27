@@ -14,6 +14,7 @@ const authRoutes = require('./routes/authRoutes');
 const courtRoutes = require('./routes/courtRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
 const itemRoutes = require('./routes/itemRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
 const healthRoutes = require('./routes/healthRoutes');
 const errorHandler = require('./middleware/errorHandler');
 const { client, metricsMiddleware } = require('./metrics'); 
@@ -43,6 +44,7 @@ app.get('/metrics', async (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/courts', courtRoutes);
 app.use('/api/bookings', bookingRoutes);
+app.use('/api/notifications', notificationRoutes); // PR-33 / FR-13
 app.use('/api/courts/:courtId/items', itemRoutes);
 
 // 404 handler for any route that didn't match above.

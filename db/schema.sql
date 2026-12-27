@@ -151,6 +151,44 @@ CREATE TABLE IF NOT EXISTS order_items (
     unit_price_php NUMERIC(10, 2) NOT NULL
 );
 
+-- -----------------------------------------------------------------------------
+-- NOTIFICATIONS  (in-app only - PR-33 / FR-13)
+-- -----------------------------------------------------------------------------
+-- Written in the SAME transaction as the booking change they describe, so a
+-- player is never told about a change that was rolled back (and never misses
+-- one that committed).
+--
+-- Deliberately NO foreign key to bookings or courts: account deletion DELETES
+-- bookings and courts, and the notification telling a player about that must
+-- survive it. `message` is therefore a self-contained snapshot (event, court
+-- name, date, time slot, reason) and `booking_id` is only a plain UUID used to
+-- prevent duplicates. The recipient FK cascades: deleting an account removes
+-- that user's own notifications (BR-08, FR-12).
+CREATE TABLE IF NOT EXISTS notifications (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    recipient_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    booking_id   UUID,
+    type         VARCHAR(20) NOT NULL
+                    CHECK (type IN ('booking_approved', 'booking_cancelled')),
+    message      TEXT NOT NULL,
+    is_read      BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Listing one user's notifications, newest first.
+CREATE INDEX IF NOT EXISTS idx_notifications_recipient_created
+    ON notifications (recipient_id, created_at DESC);
+
+-- Unread badge: counts only unread rows, so it stays small as history grows.
+CREATE INDEX IF NOT EXISTS idx_notifications_recipient_unread
+    ON notifications (recipient_id) WHERE is_read = FALSE;
+
+-- At most one notification per booking per kind of change (a booking can be
+-- approved once and cancelled once), so retries and concurrent requests can
+-- never notify twice. NULL booking_ids never conflict.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_booking_type
+    ON notifications (booking_id, type);
+
 -- Indices for the queries the app will run constantly.
 CREATE INDEX IF NOT EXISTS idx_courts_location ON courts (location);
 CREATE INDEX IF NOT EXISTS idx_bookings_court_date ON bookings (court_id, booking_date);

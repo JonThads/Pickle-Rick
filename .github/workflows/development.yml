@@ -63,6 +63,8 @@ jobs:
           PORT: 4000
           DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
           JWT_SECRET: ci_boot_check_placeholder
+          JWT_EXPIRES_IN: 7d
+          NODE_ENV: development
         run: |
           node src/server.js &
           SERVER_PID=$!
