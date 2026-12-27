@@ -1,8 +1,9 @@
 # Postman / Newman Suite
 
-PR-35 smoke/sanity coverage for all **23 implemented business endpoints**:
-174 collection requests (176 HTTP requests including concurrent callbacks) and
-447 assertions, including PR-92 deleted-account token checks and PR-123 Pasalo
+PR-35 smoke/sanity coverage for all **26 implemented business endpoints**:
+186 collection requests (PR-33 added 12 to the earlier 174; the earlier count of
+176 HTTP requests included concurrent callbacks, and the 447-assertion total was
+not recounted after PR-33), including PR-92 deleted-account token checks and PR-123 Pasalo
 approval regressions.
 Health, metrics and uploaded-file retrieval
 are also exercised. The API currently mounts `/api`, not the planned `/api/v1`.
@@ -59,6 +60,7 @@ folders depend on accounts, tokens and resources created earlier.
 | Court Management | Manual/auto creation, duplicate name, role checks, owned lists, location filter, 24-slot availability (BR-04/05, FR-02, UC-03) |
 | Player Bookings | Auto/manual creation, duplicate own request, approved-slot conflict, missing input, own list, foreign cancellation rejection (BR-03/06, FR-03–06) |
 | Booking Acceptance | Owner approval/cancellation, foreign-admin read/approve/cancel rejection and unchanged pending status, wrong-role rejection, approved-slot availability (BR-04/05, FR-04/06, UC-05-03) |
+| Notifications - PR-33 | Unauthenticated rejection, own-only listing with unread count, only admin approval and admin cancellation notify (the player's own cancellation creates none), another player cannot mark a notification read and it stays unread, mark-as-read, repeated mark-as-read keeps the count, malformed id, malformed paging cursor (`400`), another player's id as a cursor reveals nothing, mark-all-read (FR-13, NFR-03, UC-05-03) |
 | Pasalo | Join, incoming/outgoing, foreign responder, acceptance/rejection, seven joiners plus owner, join and approval rejection at capacity (FR-07/08, Pasalo Rules) |
 | Pasalo Atomic Approval - PR-123 | Two overlapping approvals for one remaining place, persisted eight-player roster, approved/disapproved replay conflicts, and disapproval at full capacity (FR-08, NFR-01) |
 | Items | CRUD, foreign admin/player rejection, wrong-court item, unchanged stock after forbidden writes, persisted edits/deletion (BR-07, FR-10, UC-04) |
@@ -77,6 +79,14 @@ verify both competing approvals actually wait on a held booking-row lock,
 simultaneous approve/disapprove decisions, ownership/missing-resource responses,
 and rollback after an injected SQL failure. Test accounts are deleted afterward
 and their absence is checked. See the dated [PR-123 verification](../../docs/verification/2026-11-03-PR-123-pasalo-approval.md).
+
+The Notifications folder runs straight after Booking Acceptance because it relies on
+that folder's results: the booking player ends with exactly two notifications (one
+approval, one admin cancellation) and the other player with none. Notifications on
+admin account deletion, rollback on a write failure and simultaneous approvals need
+database access or fault injection, so they are covered by
+`backend-node/test/notifications.test.js` (needs the Compose stack) and
+`notifications-logic.test.js` (offline) instead.
 
 ## Cleanup and isolation
 
@@ -105,6 +115,10 @@ after a desktop run, remove the exact uploaded test file identified by `photoUrl
 Bare `newman run` also bypasses the wrapper's failure/file cleanup.
 
 ## Schema note
+
+PR-33 adds the `notifications` table. A database initialized before PR-33 lacks it,
+so approving or cancelling a booking fails with `relation "notifications" does not
+exist`. See "Upgrading an existing database" in the root README.
 
 PR-35 exposed that `booking_players.status VARCHAR(10)` cannot store the
 11-character `disapproved` state. `db/schema.sql` now uses `VARCHAR(11)`.

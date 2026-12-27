@@ -11,7 +11,7 @@ import Avatar from '../components/Avatar.jsx';
  * both only fire if that section actually changed.
  */
 export default function ProfileSettings() {
-  const { user, setUser, logout } = useAuth();
+  const { user, token, updateUser, logoutIf } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ fullName: user?.full_name || '', location: user?.location || '' });
   const [photoFile, setPhotoFile] = useState(null);
@@ -44,12 +44,19 @@ export default function ProfileSettings() {
     setError(null);
     setSuccess(false);
     setSaving(true);
+    // PR-33: the whole save belongs to the login session it started in. Both
+    // requests carry THIS token (not whatever another tab has stored since), and
+    // the result is shown only if that session is still the active one.
+    const sessionToken = token;
     try {
-      let latest = await api.updateProfile(form);
+      let latest = await api.updateProfile(form, sessionToken);
       if (photoFile) {
-        latest = await api.uploadPhoto(photoFile);
+        latest = await api.uploadPhoto(photoFile, sessionToken);
       }
-      setUser(latest.user);
+      if (!updateUser(sessionToken, latest.user)) {
+        setError('Your login changed in another tab while saving. The change was applied to the account you were editing; reload to see the current account.');
+        return;
+      }
       setSuccess(true);
       setPhotoFile(null);
     } catch (err) {
@@ -70,7 +77,7 @@ export default function ProfileSettings() {
    *
    * On success the account is gone, so there's nothing to navigate back to -
    * we move to the landing page FIRST and clear auth state after. Doing it in
-   * that order matters: logout() alone would leave us on /profile, whose
+   * that order matters: logging out alone would leave us on /profile, whose
    * RequireAuth guard would bounce to /login, which is not where UC-06 says a
    * deleted user should end up.
    */
@@ -79,9 +86,13 @@ export default function ProfileSettings() {
     setDeleteError(null);
     setDeleting(true);
     try {
-      await api.deleteAccount(deletePassword);
-      navigate('/', { replace: true });
-      logout();
+      await api.deleteAccount(deletePassword, token);
+      // PR-33: end only the session that asked for the deletion. If another tab
+      // has signed into a different account meanwhile, it stays signed in.
+      if (!logoutIf(token, () => navigate('/', { replace: true }))) {
+        cancelDelete();
+        setDeleting(false);
+      }
     } catch (err) {
       // Wrong password (401) lands here - stay on the page with the panel
       // open so the user can retry without starting over.
