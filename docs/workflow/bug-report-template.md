@@ -102,7 +102,7 @@ What was created, and whether it has been removed.
 cannot see or select some dates *(illustrative impact)*.
 
 **Environment:** local *(illustrative)*; `http://localhost:5173` *(illustrative)*; branch and commit:
-unknown, as the original was not recorded; browser and operating system: Chrome on Windows 11
+unknown, as the original was not recorded; browser and operating system: Chrome 130 on Windows 11
 *(illustrative)*; user role: player.
 
 **Preconditions and test data:** One player account and one court in the player's location
@@ -111,10 +111,10 @@ unknown, as the original was not recorded; browser and operating system: Chrome 
 **Steps to reproduce** *(illustrative)*:
 
 1. Sign in as a player.
-2. On the dashboard, find a court card.
+2. On the dashboard, find a court card and select the court to show its booking controls.
 3. Open the date picker on that card.
 
-**Expected result:** The whole calendar is visible and every date can be selected.
+**Expected result:** The whole calendar is visible and every eligible date can be selected. Past dates stay disabled.
 
 **Actual result:** The calendar popover is clipped by the court card.
 
