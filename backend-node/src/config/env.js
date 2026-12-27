@@ -7,6 +7,8 @@
 // Only NODE_ENV=development relaxes the secret rules. Anything else, including
 // an unset NODE_ENV or any Vercel deployment, is strict.
 
+const { corsProblems } = require('./cors');
+
 const REQUIRED = ['DATABASE_URL', 'JWT_SECRET', 'JWT_EXPIRES_IN', 'PORT'];
 const PLACEHOLDER = /change[_-]?(me|this)|placeholder|your[_-]?secret|example/i;
 const PLACEHOLDER_DB_PASSWORDS = ['pickle_rick_pw', 'placeholder', 'password'];
@@ -53,6 +55,8 @@ function configProblems(env, { needsPort = true } = {}) {
     else if (Buffer.byteLength(secret) < MIN_SECRET_BYTES) problems.push(`JWT_SECRET must be at least ${MIN_SECRET_BYTES} bytes`);
     else if (new Set(secret).size < 8) problems.push('JWT_SECRET is too repetitive');
   }
+
+  problems.push(...corsProblems(env, { strict }));
 
   return problems;
 }
