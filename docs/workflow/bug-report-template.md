@@ -89,14 +89,14 @@ What was created, and whether it has been removed.
 - Test data cleanup:
 ```
 
-## Completed example
+## Completed example (not a new defect)
 
 > **Example only - not a new defect.** Based on the fixed defect
 > [PR-116](https://pickle-rick.atlassian.net/browse/PR-116). Commit `52a3059` confirms the problem and
 > its fix. Every value marked *(illustrative)* was made up to show how to fill in the template, and is
 > not evidence of what was originally observed.
 
-**Title:** [Player dashboard] Calendar popover is clipped by the court card
+**Title:** EXAMPLE, not a new defect: [Player dashboard] Calendar popover is clipped by the court card
 
 **Summary and user impact:** The date picker is cut off by the edge of the court card, so a player
 cannot see or select some dates *(illustrative impact)*.
@@ -133,6 +133,12 @@ PR-118, PR-119 (fixed in the same commit); fix commit: `52a3059`.
 
 **Test data cleanup:** Not applicable for this example.
 
-**Retest record:** commit `52a3059` or later *(illustrative)*; environment local *(illustrative)*; date:
-unknown; result: Pass *(illustrative)*; evidence: not available; regression coverage: unknown; test data
-cleanup: not applicable.
+**Retest record:**
+
+- Commit: `52a3059`
+- Environment: local *(illustrative)*
+- Date: 2026-11-02 *(illustrative)*
+- Result: Pass *(illustrative)*
+- Evidence: screenshot `calendar-after-fix.png` showing the whole calendar *(illustrative)*
+- Regression coverage: manual check of the date picker on two court cards *(illustrative)*
+- Test data cleanup: not applicable, no data created *(illustrative)*
