@@ -17,11 +17,13 @@ const itemRoutes = require('./routes/itemRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const healthRoutes = require('./routes/healthRoutes');
 const errorHandler = require('./middleware/errorHandler');
+const { allowedOrigins } = require('./config/cors');
 const { client, metricsMiddleware } = require('./metrics'); 
 
 const app = express();
 
-app.use(cors()); // allow the frontend (different origin) to call this API
+// PR-80: only the configured frontend origins may call this API from a browser.
+app.use(cors({ origin: allowedOrigins() }));
 app.use(express.json()); // parse JSON request bodies into req.body
 
 // Must be registered before any route to measure Failed and 404 Requests

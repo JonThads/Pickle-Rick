@@ -10,6 +10,7 @@ const STRONG = 'f3a9c1d87b2e4056a1c9e7d2b4f60813';
 const good = {
   NODE_ENV: 'production', PORT: '4000', JWT_EXPIRES_IN: '7d', JWT_SECRET: STRONG,
   DATABASE_URL: 'postgresql://app:Xk29-qLm4@db.internal:5432/app',
+  CORS_ORIGINS: 'https://app.example.com',
 };
 const local = {
   NODE_ENV: 'development', PORT: '4000', JWT_EXPIRES_IN: '7d', JWT_SECRET: 'local_dev_secret_change_me',
@@ -44,7 +45,7 @@ test('weak and default secrets are rejected outside development, including unset
       assert.equal(configProblems({ ...good, NODE_ENV: env, JWT_SECRET: bad }).length, 1, `${env} ${bad}`);
     }
   }
-  assert.equal(configProblems({ ...local, VERCEL: '1' }).length, 2, 'Vercel is strict even if it says development');
+  assert.equal(configProblems({ ...local, VERCEL: '1' }).length, 3, 'Vercel is strict even if it says development');
 });
 
 test('an entry point that does not listen needs no PORT', () => {
