@@ -57,18 +57,77 @@ jobs:
             - name: Build frontend image
               run: docker build -t pickle-rick-frontend:ci ./frontend
 
+    # PR-55 (NFR-03). Scans the WHOLE history on pull_request, push and manual
+    # runs. gitleaks/gitleaks-action@v2 was replaced because on those events it
+    # adds --log-opts=--no-merges --first-parent, which made Main runs 51 and 52
+    # report "0 commits scanned". Here the pinned gitleaks binary is run directly
+    # with no revision filter other than --all (every ref fetched by the
+    # checkout below, merge commits included).
+    #
+    # No new permissions and no secrets: the job is limited to contents: read
+    # (narrower than the workflow default) and does not use GITHUB_TOKEN.
     secrets-scan:
-        name: Secrets scan diff
+        name: Secrets scan (full history)
         runs-on: ubuntu-latest
+        permissions:
+            contents: read
         steps:
             - uses: actions/checkout@v4
               with:
+                # 0 = all branches, all tags, full history.
                 fetch-depth: 0
 
-            - name: Gitleaks
-              uses: gitleaks/gitleaks-action@v2
+            - name: Gitleaks (pinned, checksum-verified, full history)
               env:
-                GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                GITLEAKS_VERSION: '8.24.3'
+                # SHA-256 of gitleaks_8.24.3_linux_x64.tar.gz. MUST be copied from a
+                # trusted source (the checksums file of the v8.24.3 release,
+                # confirmed by the CEO, or a locally computed sum of an archive
+                # the CEO has inspected). Until it is set, this step FAILS on
+                # purpose: an unverified binary is never run. See
+                # docs/verification/2026-12-28-PR-55-secrets-audit.md section 4.
+                GITLEAKS_SHA256: 'UNSET-REPLACE-WITH-TRUSTED-SHA256'
+              run: |
+                set -euo pipefail
+
+                # Fail closed: only a well-formed 64-hex-digit checksum is accepted.
+                if ! printf '%s' "$GITLEAKS_SHA256" | grep -Eq '^[0-9a-f]{64}$'; then
+                  echo "::error::GITLEAKS_SHA256 is not set to a real SHA-256. Refusing to run an unverified scanner."
+                  exit 1
+                fi
+
+                # Download into a fresh directory outside the repository.
+                WORK="$(mktemp -d)"
+                ARCHIVE="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+                curl -fsSL --retry 3 -o "$WORK/$ARCHIVE" \
+                  "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${ARCHIVE}"
+
+                # Verify BEFORE extracting or running anything. A mismatch fails the job.
+                echo "${GITLEAKS_SHA256}  ${WORK}/${ARCHIVE}" | sha256sum -c -
+
+                tar -xzf "$WORK/$ARCHIVE" -C "$WORK" gitleaks
+                "$WORK/gitleaks" version
+
+                # Sanity: a checkout that is not the full history must not pass silently.
+                COMMITS="$(git rev-list --all --count)"
+                echo "Commits reachable from all fetched refs: ${COMMITS}"
+                if [ "$COMMITS" -lt 1 ]; then
+                  echo "::error::No commits reachable; refusing to report a clean scan."
+                  exit 1
+                fi
+
+                # --log-opts=--all: every fetched branch and tag, merges included
+                # (no --no-merges, no --first-parent). --redact keeps secret values
+                # out of the log. --exit-code 1: any finding not in .gitleaksignore
+                # fails; scanner errors also exit non-zero and, with pipefail, fail.
+                "$WORK/gitleaks" git --no-banner --redact --exit-code 1 \
+                  --log-opts="--all" . 2>&1 | tee "$WORK/scan.log"
+
+                # Guard against the PR-55 root cause: a scan that covered nothing.
+                if grep -Eq '(^|[^0-9])0 commits scanned' "$WORK/scan.log"; then
+                  echo "::error::Scanner reported 0 commits scanned."
+                  exit 1
+                fi
 
     # "Optionally tag a release" (PR-47 scope). Manual only - run it from the
     # Actions tab (Run workflow, tick tag_release) once main is in a state
