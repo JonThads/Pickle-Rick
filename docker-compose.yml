@@ -9,12 +9,19 @@
 #
 # Stop with:     Ctrl+C, then `docker compose down` to remove containers
 #                (add `-v` to also wipe the Postgres volume and start fresh).
+#
+# LOCAL-ONLY CREDENTIALS (PR-55, NFR-03): every password, secret and token in
+# this file is a public, throwaway value for your own machine. Never reuse any
+# of them in QA, production or any shared host; those get their own random
+# values (see docs/workflow/rotate-secrets.md). The services are bound to
+# 127.0.0.1 only.
 
 services:
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: pickle_rick
+      # LOCAL-ONLY password: never reuse in QA or production.
       POSTGRES_PASSWORD: pickle_rick_pw
       POSTGRES_DB: pickle_rick
     ports:
@@ -39,6 +46,8 @@ services:
     environment:
       NODE_ENV: development
       PORT: 4000
+      # LOCAL-ONLY credentials (database password inside the URL and JWT
+      # secret): never reuse in QA or production.
       DATABASE_URL: postgresql://pickle_rick:pickle_rick_pw@postgres:5432/pickle_rick
       JWT_SECRET: local_dev_secret_change_me
       JWT_EXPIRES_IN: 7d
@@ -59,6 +68,7 @@ services:
   #   ports:
   #     - '5000:5000'
   #   environment:
+  #     # LOCAL-ONLY password in the URL: never reuse in QA or production.
   #     DATABASE_URL: postgresql://pickle_rick:pickle_rick_pw@postgres:5432/pickle_rick
   #   volumes:
   #     - ./analytics-service-python:/usr/src/app
@@ -86,6 +96,7 @@ services:
       # reserved/special-use domain and gets rejected, so use ".com" even
       # though this never sends real mail.
       PGADMIN_DEFAULT_EMAIL: admin@picklerick.com
+      # LOCAL-ONLY password: never reuse in QA or production.
       PGADMIN_DEFAULT_PASSWORD: pickle_rick_pw
       # Skips pgAdmin's own master-password prompt on every login - fine for
       # local dev, would NOT be fine if this container were ever exposed.
@@ -112,6 +123,7 @@ services:
     ports:
       - '127.0.0.1:3000:3000'
     environment:
+      # LOCAL-ONLY Grafana admin password: never reuse in QA or production.
       GF_SECURITY_ADMIN_PASSWORD: admin
     depends_on:
       - prometheus
