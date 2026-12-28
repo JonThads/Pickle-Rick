@@ -39,11 +39,11 @@ Files read: `db/schema.sql` (no `INSERT` statements, so there is no seed data), 
 
 ## 4. Pipeline behaviour still to be confirmed
 
-**Configured in this change (not yet run on GitHub; nothing below is verified behaviour):** the `secrets-scan` job in
+**Configured in this change (not yet run on GitHub):** the `secrets-scan` job in
 `.github/workflows/main.yml` no longer uses `gitleaks/gitleaks-action@v2`. It is set to download the gitleaks 8.24.3
 Linux x64 archive, run `sha256sum -c` before extracting it, then run `gitleaks git --redact --exit-code 1
---log-opts="--all --diff-merges=first-parent"` over a `fetch-depth: 0` checkout (every fetched branch and tag; no
-`--first-parent` walk or `--no-merges`). `--diff-merges=first-parent` is there because Git prints no patch for
+--log-opts="--all --diff-merges=remerge"` over a `fetch-depth: 0` checkout (every fetched branch and tag; no
+`--first-parent` walk or `--no-merges`). `--diff-merges=remerge` is there because Git prints no patch for
 merge commits by default (Argus and QA review finding F-03), so a secret added only in a conflict resolution would
 otherwise never be scanned. Before the real scan, a canary step builds a throwaway repository whose only secret
 (a random value made at run time) appears in a merge-conflict resolution, and fails the job unless the verified
@@ -51,27 +51,24 @@ gitleaks reports it (exit code 2). A checksum mismatch, a scanner error, a findi
 and a "0 commits scanned" report all fail the job. The job is limited to `contents: read` (narrower than the
 workflow default) and uses no secret. Triggers are unchanged: `pull_request`, `push` and `workflow_dispatch`.
 
-**Blocking dependency, not closed:** no trusted SHA-256 for the 8.24.3 archive exists in the repository or
-was supplied, and there was no network to establish one; a checksum was not invented. `GITLEAKS_SHA256` in
-the job is therefore the placeholder `UNSET-REPLACE-WITH-TRUSTED-SHA256`, and **the job fails closed until
-the CEO (or Hermes with network access, confirmed by the CEO) replaces it** with the SHA-256 of
-`gitleaks_8.24.3_linux_x64.tar.gz` from the release's checksums file. Until then the Main check is red on
-purpose, so the `qa` to `main` pull request cannot pass.
+`--diff-merges=remerge` shows only what differs from Git's automatic merge, so merge commits do not repeat
+lines already scanned in their source commits. `first-parent` diffs would have reported the known test
+password again under each merge commit (QA finding F-05).
 
-How the step was exercised (2026-12-28, sandbox, fake scanner and fake download, so this proves the shell
-logic only, not gitleaks itself; the review-fix round re-checked with real Git that the default `git log -p`
-shows nothing for a conflict-resolution merge while `--diff-merges=first-parent` shows the added line, and that
-the canary step passes, passes again on repeat, and fails when the merge option is removed, using a fake
-scanner): placeholder checksum fails; wrong checksum fails; correct checksum runs
-the scanner with the expected arguments, and again on a repeat run; scanner exit 1 (finding) and 126
-(error) fail; "0 commits scanned" output fails.
+The archive's SHA-256 is `9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c`,
+read on 2026-12-28 from `gitleaks_8.24.3_checksums.txt` in the same GitHub release. It detects a changed or
+corrupted download; it is not an independent signature of the publisher.
 
-After that fix, the first real run is the `qa` to `main` pull request. Still to record there: the scan
-executes, covers the intended history, accepts only the one fingerprint, and the later Main push and manual runs.
+**Local run of the job's script (2026-12-28, Hephaestus, real gitleaks 8.24.3, before review):** the download
+passed `sha256sum -c`; the merge-only canary was detected; 145 commits were reachable from all fetched refs;
+gitleaks reported 84 commits scanned (commits with no added lines are not counted) and **no leaks found**, with
+the one fingerprint in `.gitleaksignore`. Exit status 0. This is not the GitHub runner.
+
+Still to record after the `qa` to `main` pull request: the job runs on GitHub and passes, and the later Main
+push and manual runs.
 
 ## 5. Still open
 
 - GitHub secret scanning and push protection: repository settings, CEO only. **Open, not done.**
-- The trusted SHA-256 for the gitleaks archive, to replace the placeholder in the workflow (section 4). **Open; the job fails until it is set.**
 - Live validation on the `qa` to `main` pull request. **Open.**
 - Vercel and Supabase do not exist yet; their rotation steps are in [rotate-secrets](../workflow/rotate-secrets.md).

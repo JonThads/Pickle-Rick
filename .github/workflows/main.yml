@@ -62,10 +62,11 @@ jobs:
     # adds --log-opts=--no-merges --first-parent, which made Main runs 51 and 52
     # report "0 commits scanned". Here the pinned gitleaks binary is run directly
     # with no revision filter other than --all (every ref fetched by the
-    # checkout below) plus --diff-merges=first-parent, because Git prints no
-    # patch for a merge commit by default, so a secret added only while
-    # resolving a merge conflict would never reach the scanner.
-    # Configured, not yet run on GitHub: see the verification record, section 4.
+    # checkout below) plus --diff-merges=remerge: Git prints no patch for a
+    # merge commit by default, and remerge shows only what differs from the
+    # automatic merge, so a secret added while resolving a conflict is seen
+    # without reporting every merged line a second time.
+    # See the verification record, section 4.
     #
     # No new permissions and no secrets: the job is limited to contents: read
     # (narrower than the workflow default) and does not use GITHUB_TOKEN.
@@ -83,13 +84,9 @@ jobs:
             - name: Gitleaks (pinned, checksum-verified, full history)
               env:
                 GITLEAKS_VERSION: '8.24.3'
-                # SHA-256 of gitleaks_8.24.3_linux_x64.tar.gz. MUST be copied from a
-                # trusted source (the checksums file of the v8.24.3 release,
-                # confirmed by the CEO, or a locally computed sum of an archive
-                # the CEO has inspected). Until it is set, this step FAILS on
-                # purpose: an unverified binary is never run. See
-                # docs/verification/2026-12-28-PR-55-secrets-audit.md section 4.
-                GITLEAKS_SHA256: 'UNSET-REPLACE-WITH-TRUSTED-SHA256'
+                # SHA-256 of gitleaks_8.24.3_linux_x64.tar.gz, from the v8.24.3
+                # release's gitleaks_8.24.3_checksums.txt (read 2026-12-28).
+                GITLEAKS_SHA256: '9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c'
               run: |
                 set -euo pipefail
 
@@ -135,7 +132,7 @@ jobs:
                 cg add f; cg commit -qm "resolve conflict"
                 set +e
                 "$WORK/gitleaks" git --no-banner --redact --exit-code 2 \
-                  --log-opts="--all --diff-merges=first-parent" "$CANARY" > "$WORK/canary.log" 2>&1
+                  --log-opts="--all --diff-merges=remerge" "$CANARY" > "$WORK/canary.log" 2>&1
                 CANARY_RC=$?
                 set -e
                 if [ "$CANARY_RC" -ne 2 ]; then
@@ -145,13 +142,13 @@ jobs:
                 echo "Merge-only canary detected as expected."
 
                 # --log-opts: every fetched branch and tag (--all) with patches for
-                # merge commits (--diff-merges=first-parent; this only selects the
+                # merge commits (--diff-merges=remerge; this only selects the
                 # diff shown, it does not restrict which commits are walked). No
                 # --no-merges, no --first-parent. --redact keeps secret values out of
                 # the log. --exit-code 1: any finding not in .gitleaksignore fails;
                 # scanner errors also exit non-zero and, with pipefail, fail.
                 "$WORK/gitleaks" git --no-banner --redact --exit-code 1 \
-                  --log-opts="--all --diff-merges=first-parent" . 2>&1 | tee "$WORK/scan.log"
+                  --log-opts="--all --diff-merges=remerge" . 2>&1 | tee "$WORK/scan.log"
 
                 # Guard against the PR-55 root cause: a scan that covered nothing.
                 if grep -Eq '(^|[^0-9])0 commits scanned' "$WORK/scan.log"; then
