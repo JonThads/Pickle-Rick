@@ -113,9 +113,14 @@ test('CITY-03-001: city options are listed once, sorted, whatever the stored cas
     await createCourt(request, admin, `Dup-${base}`);
     await createCourt(request, admin, `  dup-${base.toUpperCase()}  `);
     await createCourt(request, admin, `Dup-${base}`);
+    // A second city that only the server's list can supply. The picker shows the
+    // home city (Dup-...) at once, before the list arrives, so without waiting
+    // for this option the checks below could run on that placeholder alone.
+    await createCourt(request, admin, `Zulu-${base}`);
 
     await logIn(page, player);
     const options = page.getByLabel('City').locator('option');
+    await expect(options.filter({ hasText: `Zulu-${base}` })).toHaveCount(1);
     await expect(options.filter({ hasText: new RegExp(`^\\s*dup-${base}\\s*$`, 'i') })).toHaveCount(1);
     const labels = (await options.allTextContents()).map(text => text.trim());
     expect(new Set(labels.map(label => label.toLowerCase())).size, 'no duplicates').toBe(labels.length);
@@ -274,6 +279,8 @@ test('CITY-07-001: an unrelated player sees only the head count, never names or 
     expect((await joined).status()).toBe(201);
     await page.locator('.slot-grid').getByRole('button', { name: /^9AM\s+Requested/ }).click();
     await expect(page.locator('.accordion-body')).toContainText('awaiting approval from the booking owner');
+    // No roster panel for an outsider: no avatars (initials or photos) at all.
+    await expect(page.locator('.accordion-body .avatar')).toHaveCount(0);
     await expect(page.getByText(owner.fullName)).toHaveCount(0);
     await expect(page.getByText(member.fullName)).toHaveCount(0);
 });
@@ -286,11 +293,21 @@ test('CITY-07-002: the booking owner still sees the roster', async ({ page, requ
     expect((await call(request, '/bookings', owner, 'POST', { courtId: court.id, bookingDate: today(), startHour: 9 })).status()).toBe(201);
 
     await logIn(page, owner);
+    const availability = page.waitForResponse(r => r.url().includes(`/courts/${court.id}/availability`));
     await courtCard(page, court.name).getByRole('button', { name: 'Book', exact: true }).click();
+    // Server side: the owner's response still carries the roster identity.
+    const slot = (await (await availability).json()).slots[9];
+    expect(slot.ownerName).toBe(owner.fullName);
+    expect(slot.playerCount).toBe(1);
+
     const slotButton = page.locator('.slot-grid').getByRole('button', { name: /^9AM\s+Booked\s*1\/8$/ });
     await expect(slotButton).toBeVisible();
     await slotButton.click();
-    await expect(page.locator('.accordion-body').getByText(owner.fullName)).toBeVisible();
+    // Browser side: Avatar draws initials (or a photo), never the full name as
+    // text, so the roster is the "1/8 players" line plus one filled avatar.
+    const roster = page.locator('.accordion-body');
+    await expect(roster.getByText('1/8 players')).toBeVisible();
+    await expect(roster.locator('.avatar')).toHaveCount(1);
 });
 
 test('CITY-08-001: switching accounts never shows the previous account\'s city or courts', async ({ page, request }) => {
