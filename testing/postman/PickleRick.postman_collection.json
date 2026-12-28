@@ -7086,7 +7086,43 @@
                   "  const body = pm.response.json();",
                   "  pm.expect(body).to.be.an('object');",
                   "});",
-                  "pm.test('approved, withdrawn_at preserved', () => { const r=pm.response.json().joinRequest;pm.expect(r.status).to.eql('approved');pm.expect(new Date(r.withdrawn_at).getTime()).to.eql(new Date(pm.collectionVariables.get('pbFirstWithdrawnAt')).getTime()); });"
+                  "pm.test('approved, withdrawn_at not disclosed to the owner (ARG-06)', () => { const r=pm.response.json().joinRequest;pm.expect(r.status).to.eql('approved');pm.expect(r).to.not.have.property('withdrawn_at'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Requester Sees Withdrawn Time Preserved",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/outgoing",
+            "description": "PR-138 / FR-08, Pasalo Rules. The requester's own outgoing list is where withdrawn_at is visible. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.joinRequests).to.be.an('array');",
+                  "});",
+                  "pm.test('approved, withdrawn_at preserved for the requester', () => { const r=pm.response.json().joinRequests.find(r=>r.id===pm.collectionVariables.get('pbJoin1Id'));pm.expect(r.status).to.eql('approved');pm.expect(new Date(r.withdrawn_at).getTime()).to.eql(new Date(pm.collectionVariables.get('pbFirstWithdrawnAt')).getTime()); });"
                 ]
               }
             }
