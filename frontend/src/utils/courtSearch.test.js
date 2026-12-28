@@ -44,6 +44,20 @@ test('matchCityOption returns the option spelling so the select value matches', 
   assert.equal(matchCityOption(['Cebu'], ' Baguio '), 'Baguio');
 });
 
+// PR-136 (QA F05 / Argus F01): the dashboard labels the home city with
+// matchCityOption(options, homeCity), so a profile saved as 'cEBU' reads 'Cebu'
+// in the tooltip and the "not your home city" notice, like the picker.
+test('home city label uses the picker spelling, also when booking elsewhere', () => {
+  const home = normalizeCity('  cEBU ');
+  const options = buildCityOptions(['Cebu', 'Davao'], home);
+  assert.equal(matchCityOption(options, home), 'Cebu');
+  assert.equal(`(not your home city, ${matchCityOption(options, home)})`, '(not your home city, Cebu)');
+  // Home city with no courts: the profile spelling is the only one there is.
+  assert.equal(matchCityOption(buildCityOptions(['Davao'], 'bAGUIO'), 'bAGUIO'), 'bAGUIO');
+  // Repeated use gives the same answer.
+  assert.equal(matchCityOption(options, home), 'Cebu');
+});
+
 test('slotSeatCount: outsiders use playerCount, members derive it from the roster', () => {
   assert.equal(slotSeatCount({ playerCount: 3 }), 3); // outsider: no players array
   assert.equal(slotSeatCount({ playerCount: 3, players: [{}, {}] }), 3);

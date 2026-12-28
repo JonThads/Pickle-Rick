@@ -126,12 +126,15 @@ export default function PlayerDashboard() {
   // PR-136 / FR-14: the profile location is the HOME city - the default
   // search. Browsing or booking elsewhere never touches the profile.
   const homeCity = normalizeCity(user?.location);
+  // Anywhere the home city is shown it uses the picker's spelling ('Cebu', not the
+  // profile's 'cEBU'), like every other city label. Looked up after the options state below.
   // Everything below belongs to one login session; a different account (or a
   // login in another tab) resets it.
   const sessionKey = `${user?.id ?? ''}|${token ?? ''}`;
 
   const [city, setCity] = useState(homeCity);
   const [cityOptions, setCityOptions] = useState(() => buildCityOptions([], homeCity));
+  const homeCityLabel = homeCity ? matchCityOption(cityOptions, homeCity) : '';
   const [locationsError, setLocationsError] = useState(null);
   const [courts, setCourts] = useState([]);
   const [courtsLoading, setCourtsLoading] = useState(Boolean(homeCity));
@@ -403,7 +406,7 @@ export default function PlayerDashboard() {
           className="secondary"
           onClick={() => handleCityChange(homeCity)}
           disabled={!homeCity || sameCity(city, homeCity)}
-          title={homeCity ? `Back to ${homeCity}` : 'Set your location in Profile to have a home city'}
+          title={homeCity ? `Back to ${homeCityLabel}` : 'Set your location in Profile to have a home city'}
         >
           Use home city
         </button>
@@ -442,7 +445,7 @@ export default function PlayerDashboard() {
                   {/* PR-136: say where the booking is before any slot is confirmed. */}
                   <p className="label-tag" style={{ position: 'relative', margin: '0 0 0.75rem' }}>
                     Booking at {court.name} in {matchCityOption(cityOptions, court.location)}
-                    {homeCity && !sameCity(court.location, homeCity) ? ` (not your home city, ${homeCity})` : ''}
+                    {homeCity && !sameCity(court.location, homeCity) ? ` (not your home city, ${homeCityLabel})` : ''}
                   </p>
                   <div style={{ position: 'relative', display: 'inline-block', marginBottom: '1rem' }}>
                     <button type="button" className="secondary" onClick={() => setShowCalendar((s) => !s)}>

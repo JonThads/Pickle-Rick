@@ -5275,7 +5275,7 @@
               ]
             },
             "url": "{{baseUrl}}/api/courts/{{autoCourtId}}/availability?date={{bookingDate}}",
-            "description": "PR-136 / AC-05, FR-07, BR-02. Run the full collection in order; IDs and tokens belong to this run only."
+            "description": "PR-136 / AC-05, FR-07. Run the full collection in order; IDs and tokens belong to this run only."
           },
           "event": [
             {
@@ -5283,7 +5283,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "// PR-136 / AC-05, FR-07, BR-02: verify the contract before using any response as test setup.",
+                  "// PR-136 / AC-05, FR-07: verify the contract before using any response as test setup.",
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "pm.test('response shape', () => {",
                   "const body = pm.response.json();",
@@ -5398,7 +5398,7 @@
               ]
             },
             "url": "{{baseUrl}}/api/courts/{{autoCourtId}}/availability?date={{bookingDate}}",
-            "description": "PR-136 / AC-05, FR-07, BR-02. Run the full collection in order; IDs and tokens belong to this run only."
+            "description": "PR-136 / AC-05, FR-07. Run the full collection in order; IDs and tokens belong to this run only."
           },
           "event": [
             {
@@ -5406,7 +5406,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "// PR-136 / AC-05, FR-07, BR-02: verify the contract before using any response as test setup.",
+                  "// PR-136 / AC-05, FR-07: verify the contract before using any response as test setup.",
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "pm.test('response shape', () => {",
                   "const body = pm.response.json();",
@@ -6506,7 +6506,7 @@
               ]
             },
             "url": "{{baseUrl}}/api/courts",
-            "description": "PR-136 / AC-03, BR-02. Run the full collection in order; IDs and tokens belong to this run only.",
+            "description": "PR-136 / AC-03, FR-14. Run the full collection in order; IDs and tokens belong to this run only.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"Travel {{runId}}\",\n  \"address\": \"Postman fixture court\",\n  \"location\": \"{{travelLocation}}\",\n  \"hourlyRatePhp\": 500,\n  \"approvalType\": \"auto\"\n}",
@@ -6533,7 +6533,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "// PR-136 / AC-03, BR-02: verify the contract before using any response as test setup.",
+                  "// PR-136 / AC-03, FR-14: verify the contract before using any response as test setup.",
                   "pm.test('status 201', () => pm.response.to.have.status(201));",
                   "pm.test('response shape', () => {",
                   "const body = pm.response.json();",
@@ -6686,7 +6686,7 @@
               ]
             },
             "url": "{{baseUrl}}/api/bookings",
-            "description": "PR-136 / AC-03, BR-02, FR-03. Run the full collection in order; IDs and tokens belong to this run only.",
+            "description": "PR-136 / AC-03, FR-14. Run the full collection in order; IDs and tokens belong to this run only.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"courtId\": \"{{travelCourtId}}\",\n  \"bookingDate\": \"{{bookingDate}}\",\n  \"startHour\": 14\n}",
@@ -6703,7 +6703,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "// PR-136 / AC-03, BR-02, FR-03: verify the contract before using any response as test setup.",
+                  "// PR-136 / AC-03, FR-14: verify the contract before using any response as test setup.",
                   "pm.test('status 201', () => pm.response.to.have.status(201));",
                   "pm.test('response shape', () => {",
                   "const body = pm.response.json();",
@@ -6733,7 +6733,7 @@
               ]
             },
             "url": "{{baseUrl}}/api/auth/me",
-            "description": "PR-136 / AC-03, BR-02. Run the full collection in order; IDs and tokens belong to this run only."
+            "description": "PR-136 / AC-03, FR-14. Run the full collection in order; IDs and tokens belong to this run only."
           },
           "event": [
             {
@@ -6741,7 +6741,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "// PR-136 / AC-03, BR-02: verify the contract before using any response as test setup.",
+                  "// PR-136 / AC-03, FR-14: verify the contract before using any response as test setup.",
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "pm.test('response shape', () => {",
                   "pm.expect(pm.response.json().user).to.be.an('object');",

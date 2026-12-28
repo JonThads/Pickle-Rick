@@ -4,7 +4,7 @@ import { randomUUID } from 'crypto';
 import { LoginPage } from '../pages/LoginPage';
 import { PlayerDashboardPage } from '../pages/PlayerDashboardPage';
 
-// PR-136 (BR-02, FR-03, FR-07): players may search and book in any city; the
+// PR-136 (FR-14 city search, FR-07 roster visibility): players may search and book in any city; the
 // profile location is only their HOME city and default search. These UI checks
 // run against the real Docker API. Every city name is unique to its test, so
 // the run never depends on (or collides with) other courts in the database.
@@ -151,6 +151,25 @@ test('CITY-04-001: a player books outside the home city; the profile location is
     // After a reload the dashboard still defaults to the home city.
     await page.reload();
     await expect(page.getByLabel('City')).toHaveValue(home);
+});
+
+test('CITY-07-001: every home-city reference uses the picker spelling when the profile is mixed-case', async ({ page, request }) => {
+    // Profile says "mIXED-x"; the courts (and so the picker) say "Mixed-x" (FR-14).
+    const id = tag();
+    const canonical = `Mixed-${id}`, away = `Away-${tag()}`;
+    const admin = await register(request, 'admin', away, 'admin');
+    const player = await register(request, 'player', `mIXED-${id}`, 'player');
+    await createCourt(request, admin, canonical);
+    const court = await createCourt(request, admin, away);
+
+    await logIn(page, player);
+    await expect(page.getByLabel('City')).toHaveValue(canonical);
+    await page.getByLabel('City').selectOption(away);
+    await courtCard(page, court.name).getByRole('button', { name: 'Book', exact: true }).click();
+    // Heading and button tooltip both show the canonical spelling, never the raw profile text.
+    await expect(page.getByText(`Booking at ${court.name} in ${away} (not your home city, ${canonical})`)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Use home city' })).toHaveAttribute('title', `Back to ${canonical}`);
+    await expect(page.getByText(`mIXED-${id}`)).toHaveCount(0);
 });
 
 test('CITY-05-001: changing city clears the selected court, availability and expanded slot', async ({ page, request }) => {
