@@ -11,6 +11,7 @@ import PickleballWatermark from '../components/PickleballWatermark.jsx';
 import Toast from '../components/Toast.jsx';
 import NotificationsPanel from '../components/NotificationsPanel.jsx';
 import { todayKey } from '../utils/date.js';
+import { canWithdraw, withdrawConfirmation, withdrawLabel } from '../utils/pasaloWithdraw.js';
 import {
   buildCityOptions,
   createRequestGate,
@@ -152,6 +153,10 @@ export default function PlayerDashboard() {
   const [bookings, setBookings] = useState([]);
   const [incoming, setIncoming] = useState([]);
   const [outgoing, setOutgoing] = useState([]);
+  // PR-138: ids of requests being withdrawn (ref blocks double clicks at once,
+  // state re-renders the disabled button).
+  const withdrawingRef = useRef(new Set());
+  const [withdrawing, setWithdrawing] = useState(() => new Set());
   // For a retry of the city list.
   const [locationsTry, setLocationsTry] = useState(0);
   const [courtsTry, setCourtsTry] = useState(0);
@@ -374,6 +379,41 @@ export default function PlayerDashboard() {
     }
   }
 
+  // PR-138 (FR-14, UC-05-04): withdraw a pending request / leave an approved
+  // game. Confirmation first; cancelling it sends nothing. `withdrawing` holds
+  // the request ids in flight so a double click cannot submit twice.
+  async function handleWithdraw(req) {
+    if (withdrawingRef.current.has(req.id)) return;
+    if (!window.confirm(withdrawConfirmation(req.status, req))) return;
+    withdrawingRef.current.add(req.id);
+    setWithdrawing(new Set(withdrawingRef.current));
+    setError(null);
+    const ctx = captureActionContext();
+    try {
+      await api.withdrawJoinRequest(req.id);
+      if (accountGate.isCurrent(ctx.account)) {
+        // Privacy (AC-07): drop the roster locally at once, so names and photos
+        // are gone even if the refresh below is slow or fails. The server
+        // already refuses them to a former member.
+        setExpandedHour(null);
+        setBookings((list) => list.filter((b) => b.id !== req.booking_id));
+        setSlots((list) => list.map((s) => (s.bookingId === req.booking_id
+          ? { startHour: s.startHour, status: 'approved', bookingId: s.bookingId, playerCount: Math.max(0, (s.playerCount ?? 1) - (req.status === 'approved' ? 1 : 0)) }
+          : s)));
+      }
+      await refreshAfterAction(ctx);
+    } catch (err) {
+      // e.g. the start time passed, or the owner changed the request first.
+      if (accountGate.isCurrent(ctx.account)) {
+        setError(err.message);
+        refreshAfterAction(ctx); // show the true state after a rejection
+      }
+    } finally {
+      withdrawingRef.current.delete(req.id);
+      setWithdrawing(new Set(withdrawingRef.current));
+    }
+  }
+
   const myBookingBlocks = useMemo(() => groupConsecutiveBookings(bookings), [bookings]);
   const expandedSlot = slots.find((s) => s.startHour === expandedHour);
 
@@ -580,6 +620,17 @@ export default function PlayerDashboard() {
             <p style={{ margin: '0.25rem 0 0' }}>
               {req.court_name} · {dateOnly(req.booking_date)} · {formatHour(req.start_hour)}
             </p>
+            {canWithdraw(req) && (
+              <button
+                type="button"
+                className="secondary"
+                style={{ marginTop: '0.5rem' }}
+                disabled={withdrawing.has(req.id)}
+                onClick={() => handleWithdraw(req)}
+              >
+                {withdrawing.has(req.id) ? 'Working…' : withdrawLabel(req.status)}
+              </button>
+            )}
           </div>
         ))}
         {outgoing.length === 0 && <p style={{ color: 'var(--color-ink-muted)' }}>You haven't asked to join anyone's booking.</p>}

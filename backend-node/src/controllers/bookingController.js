@@ -233,6 +233,23 @@ async function requestToJoin(req, res, next) {
         // PR-118: explicit message instead of the generic duplicate-entry 409.
         const existing = await Booking.findJoinRequestsByPlayerForBookings(req.user.id, [id]);
         if (existing.length > 0) {
+            // PR-138: a player who backed out may ask again; the model reuses
+            // the row as a new pending request under the booking lock. A
+            // disapproved (or pending/approved) player still gets the 409.
+            if (existing[0].status === 'withdrawn') {
+                const again = await Booking.reRequestAfterWithdrawal(id, req.user.id);
+                const messages = {
+                    'booking-unavailable': 'This booking is not open for join requests',
+                    started: 'This booking has already started',
+                    full: 'This booking already has the maximum of 8 players',
+                    'not-withdrawn': 'You have already requested to join this booking',
+                    'not-found': 'Booking not found',
+                };
+                if (again.error) {
+                    return res.status(again.error === 'not-found' ? 404 : 409).json({ error: messages[again.error] });
+                }
+                return res.status(201).json({ joinRequest: again.joinRequest });
+            }
             return res.status(409).json({ error: 'You have already requested to join this booking' });
         }
 
@@ -291,6 +308,47 @@ async function respondToJoinRequest(req, res, next) {
 }
 
 /**
+ * PATCH /api/bookings/join-requests/:joinRequestId/withdraw  (the requester only)
+ * PR-138 / FR-08: "Withdraw request" (pending) or "Leave game" (approved).
+ * Uses the same booking-then-request lock as approval, so the two serialize:
+ * approval first -> withdrawal then succeeds; withdrawal first -> approval 409s.
+ * The start-time cutoff is judged with server time AFTER the locks, so a long
+ * lock wait cannot let a withdrawal slip past the start. Rejections change nothing.
+ * No automatic promotion of pending requests; capacity is simply recounted.
+ */
+async function withdrawJoinRequest(req, res, next) {
+    try {
+        const { joinRequestId } = req.params;
+        const outcome = await Booking.withLockedJoinRequest(joinRequestId, async ({ client, booking, joinRequest }) => {
+            if (!booking || !joinRequest) {
+                return { status: 404, body: { error: 'Join request not found' } };
+            }
+            // Identity comes only from the verified JWT. Owners and strangers are refused.
+            if (joinRequest.player_id !== req.user.id) {
+                return { status: 403, body: { error: 'You do not have permission to withdraw this join request' } };
+            }
+            if (booking.status !== 'approved') {
+                return { status: 409, body: { error: 'This booking is not open for changes to join requests' } };
+            }
+            if (!['pending', 'approved'].includes(joinRequest.status)) {
+                return { status: 409, body: { error: `A ${joinRequest.status} join request cannot be withdrawn` } };
+            }
+            if (!await Booking.isBeforeStart(client, booking.id)) {
+                return { status: 409, body: { error: 'This booking has already started, so you can no longer back out' } };
+            }
+            const updated = await Booking.withdrawJoinRequest(joinRequestId, client);
+            if (!updated) {
+                return { status: 409, body: { error: 'This join request can no longer be withdrawn' } };
+            }
+            return { status: 200, body: { joinRequest: updated } };
+        });
+        res.status(outcome.status).json(outcome.body);
+    } catch (error) {
+        next(error);
+    }
+}
+
+/**
  * GET /api/bookings/join-requests/incoming  (any logged-in player)
  * Pending Pasalo requests on bookings I OWN - the ones I get to approve or
  * disapprove (FR-08).
@@ -327,6 +385,7 @@ module.exports = {
   cancelBooking,
   requestToJoin,
   respondToJoinRequest,
+  withdrawJoinRequest,
   listIncomingJoinRequests,
   listOutgoingJoinRequests,
 };

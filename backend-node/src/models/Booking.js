@@ -7,6 +7,9 @@
 const pool = require('../config/db');
 const Notification = require('./Notification');
 
+// PR-138: same zone notifications use to judge "has this booking started/ended".
+const { BOOKING_TIME_ZONE } = Notification;
+
 const MAX_PLAYERS_PER_BOOKING = 8; // FR-08 / Pasalo Rules: includes the booking owner.
 
 /**
@@ -398,6 +401,78 @@ async function respondToJoinRequest(bookingPlayerId, approve, client) {
   return result.rows[0] || null;
 }
 
+/**
+ * PR-138: has this booking NOT started yet? True only strictly before the
+ * scheduled start (booking_date + start_hour) read as wall-clock time in
+ * BOOKING_TIME_ZONE, the same zone notifications use. clock_timestamp() is
+ * used instead of NOW() because NOW() is frozen at transaction start, which
+ * would be stale after waiting for a lock. `now` lets tests pin the clock.
+ */
+async function isBeforeStart(client, bookingId, now = null) {
+    const result = await client.query(
+        `SELECT (b.booking_date + make_interval(hours => b.start_hour))
+                > (COALESCE($3::timestamptz, clock_timestamp()) AT TIME ZONE $2::text) AS before_start
+         FROM bookings b WHERE b.id = $1`,
+        [bookingId, BOOKING_TIME_ZONE, now]
+    );
+    return result.rows[0]?.before_start === true;
+}
+
+// PR-138 / FR-08: only called inside withLockedJoinRequest (booking lock then
+// request lock held). The status condition makes a duplicate withdrawal a no-op.
+// withdrawn_at is replaced by every withdrawal (latest only).
+async function withdrawJoinRequest(bookingPlayerId, client) {
+    const result = await client.query(
+        `UPDATE booking_players
+         SET status = 'withdrawn', withdrawn_at = clock_timestamp()
+         WHERE id = $1 AND status IN ('pending', 'approved')
+         RETURNING *`,
+        [bookingPlayerId]
+    );
+    return result.rows[0] || null;
+}
+
+/**
+ * PR-138 / FR-08: a player who withdrew asks again. The SAME row goes back to
+ * 'pending' (UNIQUE (booking_id, player_id) forbids a second row) and keeps
+ * withdrawn_at. Same lock order as approval/withdrawal: booking, then request.
+ * Everything is re-checked under the locks. Returns { joinRequest } or
+ * { error: 'not-found' | 'booking-unavailable' | 'not-withdrawn' | 'started' | 'full' }.
+ */
+async function reRequestAfterWithdrawal(bookingId, playerId, { now = null } = {}) {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const booking = (await client.query(
+            'SELECT * FROM bookings WHERE id = $1 FOR UPDATE', [bookingId]
+        )).rows[0];
+        if (!booking) { await client.query('ROLLBACK'); return { error: 'not-found' }; }
+        const row = (await client.query(
+            'SELECT * FROM booking_players WHERE booking_id = $1 AND player_id = $2 FOR UPDATE',
+            [bookingId, playerId]
+        )).rows[0];
+        let error = null;
+        if (!row) error = 'not-found';
+        else if (row.status !== 'withdrawn') error = 'not-withdrawn';
+        else if (booking.status !== 'approved') error = 'booking-unavailable';
+        else if (!await isBeforeStart(client, bookingId, now)) error = 'started';
+        else if (await countApprovedPlayers(bookingId, client) >= MAX_PLAYERS_PER_BOOKING - 1) error = 'full';
+        if (error) { await client.query('ROLLBACK'); return { error }; }
+        const updated = await client.query(
+            `UPDATE booking_players SET status = 'pending', requested_at = clock_timestamp()
+             WHERE id = $1 AND status = 'withdrawn' RETURNING *`,
+            [row.id]
+        );
+        await client.query('COMMIT');
+        return { joinRequest: updated.rows[0] };
+    } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+    } finally {
+        client.release();
+    }
+}
+
 async function findJoinRequestById(bookingPlayerId) {
   const result = await pool.query(
     `SELECT *
@@ -426,6 +501,9 @@ module.exports = {
   findJoinRequestsByPlayer,
   requestToJoinBooking,
   respondToJoinRequest,
+  withdrawJoinRequest,
+  reRequestAfterWithdrawal,
+  isBeforeStart,
   withLockedJoinRequest,
   findJoinRequestById,
 };

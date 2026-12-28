@@ -116,12 +116,48 @@ CREATE TABLE IF NOT EXISTS booking_players (
     player_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     -- PR-35 / FR-08: 'disapproved' is 11 characters. VARCHAR(10) made
     -- rejecting a Pasalo request fail with SQLSTATE 22001 instead of saving it.
+    -- PR-138 / FR-08: 'withdrawn' = the player backed out (pending request
+    -- withdrawn, or an approved seat given up). The row is kept as the record.
     status       VARCHAR(11) NOT NULL DEFAULT 'pending'
-                    CHECK (status IN ('pending', 'approved', 'disapproved')),
+                    CHECK (status IN ('pending', 'approved', 'disapproved', 'withdrawn')),
     requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- PR-138: when the player last withdrew. Survives a re-request and its
+    -- approval; the next withdrawal replaces it (latest only, no history).
+    withdrawn_at TIMESTAMPTZ,
 
     UNIQUE (booking_id, player_id)
 );
+
+-- PR-138: upgrade for databases created before 'withdrawn' existed
+-- (CREATE TABLE IF NOT EXISTS above does not alter an existing table).
+-- Safe to run repeatedly: every step checks first, no row is touched, and the
+-- UNIQUE (booking_id, player_id) constraint is never dropped. The CHECK is
+-- only replaced when its current definition lacks 'withdrawn'. Runs in one
+-- transaction when applied with `psql --single-transaction`; each statement
+-- is also safe on its own.
+ALTER TABLE booking_players ADD COLUMN IF NOT EXISTS withdrawn_at TIMESTAMPTZ;
+ALTER TABLE booking_players ALTER COLUMN status TYPE VARCHAR(11);
+DO $$
+DECLARE
+    existing_check TEXT;
+BEGIN
+    FOR existing_check IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'booking_players'::regclass AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%status%'
+          AND pg_get_constraintdef(oid) NOT LIKE '%withdrawn%'
+    LOOP
+        EXECUTE format('ALTER TABLE booking_players DROP CONSTRAINT %I', existing_check);
+    END LOOP;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'booking_players'::regclass AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%withdrawn%'
+    ) THEN
+        ALTER TABLE booking_players ADD CONSTRAINT booking_players_status_check
+            CHECK (status IN ('pending', 'approved', 'disapproved', 'withdrawn'));
+    END IF;
+END $$;
 
 -- -----------------------------------------------------------------------------
 -- ORDERS / ORDER_ITEMS  (BR-07: purchase items in advance, pick up at court)

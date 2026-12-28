@@ -94,6 +94,9 @@ export const api = {
   requestToJoin: (bookingId) => request(`/api/bookings/${bookingId}/join`, { method: 'POST' }),
   respondToJoinRequest: (joinRequestId, approve) =>
     request(`/api/bookings/join-requests/${joinRequestId}`, { method: 'PATCH', body: { approve } }),
+  // PR-138: requester backs out of a pending request or leaves an approved game.
+  withdrawJoinRequest: (joinRequestId) =>
+    request(`/api/bookings/join-requests/${joinRequestId}/withdraw`, { method: 'PATCH' }),
   listIncomingJoinRequests: () => request('/api/bookings/join-requests/incoming'),
   listOutgoingJoinRequests: () => request('/api/bookings/join-requests/outgoing'),
 
