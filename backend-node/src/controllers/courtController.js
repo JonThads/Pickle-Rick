@@ -51,18 +51,61 @@ async function listMyCourts(req, res, next) {
 }
 
 /**
- * GET /api/courts?location=Davao  (any logged-in player)
- * Business Rules doc: players only see courts in their own location.
+ * PR-136: fold the stored location spellings into one entry per city.
+ * Case and surrounding spaces are ignored when grouping. The displayed
+ * spelling is the most used one; ties go to the alphabetically first spelling
+ * so the answer never changes between requests. Result is sorted A-Z.
+ * Pure function so it can be unit tested without a database.
+ */
+function buildCityList(rows) {
+    const groups = new Map();
+    for (const row of rows) {
+        const spelling = String(row.location ?? '').trim();
+        if (!spelling) continue; // blank locations are never offered
+        const key = spelling.toLowerCase();
+        const group = groups.get(key) || new Map();
+        group.set(spelling, (group.get(spelling) || 0) + (Number(row.court_count) || 1));
+        groups.set(key, group);
+    }
+    const cities = [];
+    for (const spellings of groups.values()) {
+        const [best] = [...spellings.entries()].sort(
+            (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
+        );
+        cities.push(best[0]);
+    }
+    return cities.sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }) || (a < b ? -1 : 1));
+}
+
+/**
+ * GET /api/courts/locations  (any logged-in user)
+ * PR-136: the cities that currently have courts, for the player's city picker.
+ */
+
+async function listLocations(req, res, next) {
+    try {
+        const rows = await Court.findLocationCounts();
+        res.json({ locations: buildCityList(rows) });
+    } catch (error) {
+        next(error);
+    }
+}
+
+/**
+ * GET /api/courts?location=Davao  (any logged-in user)
+ * PR-136 / BR-02: players may search any city; the profile location is only
+ * their default. Matching ignores letter case and surrounding spaces.
  */
 
 async function listCourtsByLocation(req, res, next) {
     try {
         const { location } = req.query;
-        if (!location) {
+        // A repeated parameter (?location=a&location=b) arrives as an array.
+        if (typeof location !== 'string' || !location.trim()) {
             return res.status(400).json({ error: 'location query parameter is required' });
         }
 
-        const courts = await Court.findCourtsByLocation(location);
+        const courts = await Court.findCourtsByLocation(location.trim());
         res.json({ courts });
     } catch (error) {
         next(error);
@@ -74,14 +117,21 @@ async function listCourtsByLocation(req, res, next) {
  * Powers the Player dashboard's calendar + hourly-slot booking flow.
  * Reshapes the raw booking rows into a per-hour status array. Rival PENDING
  * requesters stay anonymous (a Player only needs to know a slot is still
- * requestable), but a CONFIRMED booking's owner + Pasalo roster is included
- * for approved/mine-approved slots - that's public once it's booked, and
- * it's what lets the slot picker show "who's playing" / the X/8 count
- * without a second round trip per slot.
+ * requestable).
+ *
+ * PR-136 privacy: because players can now search any city, a confirmed
+ * booking's roster (names and photos) goes ONLY to its owner and approved
+ * Pasalo members. Everyone else - unrelated players, pending and declined
+ * requesters - gets `playerCount` (owner + approved members) and nothing that
+ * identifies anyone. The filtering happens here on the server; the response
+ * never carries the fields, so the browser cannot reveal them.
  */
 
 async function getAvailability(req, res, next) {
     try {
+        // Personalised per viewer: never let a shared cache replay it.
+        res.set('Cache-Control', 'private, no-store');
+
         const { courtId } = req.params;
         const { date } = req.query;
         if (!date) {
@@ -94,16 +144,6 @@ async function getAvailability(req, res, next) {
         }
 
         const bookings = await Booking.findBookingsForCourtOnDate(courtId, date);
-
-        // A confirmed booking's own name/roster isn't sensitive the way a
-        // rival PENDING requester's identity is, so it's fine to attach here
-        // for both "this slot is joinable via Pasalo" (approved) and "you're
-        // already booked, see who else is in" (mine-approved) - it's what
-        // powers the X/8 roster in the slot picker without extra round trips.
-        async function withRoster(booking) {
-            const players = await Booking.findApprovedPlayersForBooking(booking.id);
-            return { ownerName: booking.owner_name, ownerPhotoUrl: booking.owner_photo_url, players };
-        }
 
         const detailed = await Booking.findBookingsForCourtOnDateDetailed(courtId, date);
 
@@ -122,15 +162,21 @@ async function getAvailability(req, res, next) {
             );
 
             if (approved) {
-                const roster = await withRoster(approved);
+                const players = await Booking.findApprovedPlayersForBooking(approved.id);
+                // The owner is one seat; approved members fill the rest.
+                // Pending and declined requests never count.
+                const playerCount = 1 + players.length;
                 // "Mine" isn't just the owner - an approved Pasalo joiner is
                 // just as confirmed for this slot, and must NOT see "Join
                 // (Pasalo)" again (that re-request 409s on the unique
                 // booking_players(booking_id, player_id) constraint).
                 const isOwner = approved.booked_by === req.user.id;
-                const isJoinedPlayer = roster.players.some((p) => p.player_id === req.user.id);
+                const isJoinedPlayer = players.some((p) => p.player_id === req.user.id);
                 if (isOwner || isJoinedPlayer) {
-                    slots.push({ startHour, status: 'mine-approved', bookingId: approved.id, ...roster });
+                    slots.push({
+                        startHour, status: 'mine-approved', bookingId: approved.id, playerCount,
+                        ownerName: approved.owner_name, ownerPhotoUrl: approved.owner_photo_url, players,
+                    });
                 } else {
                     const myRequest = myJoinRequests.find((r) => r.booking_id === approved.id);
                     // A pending/disapproved request still occupies the unique
@@ -139,7 +185,8 @@ async function getAvailability(req, res, next) {
                         myRequest?.status === 'pending' ? 'mine-join-pending'
                         : myRequest?.status === 'disapproved' ? 'mine-join-disapproved'
                         : 'approved';
-                    slots.push({ startHour, status, bookingId: approved.id, ...roster });
+                    // bookingId stays: Pasalo needs it to ask to join.
+                    slots.push({ startHour, status, bookingId: approved.id, playerCount });
                 }
             } else if (myPendingBooking) {
                 slots.push({ startHour, status: 'mine-pending' });
@@ -150,10 +197,11 @@ async function getAvailability(req, res, next) {
             }
         }
 
-        res.json({ court: { id: court.id, approvalType: court.approval_type }, slots });
+        // PR-136: the court's city lets the UI show where the player is booking.
+        res.json({ court: { id: court.id, approvalType: court.approval_type, location: court.location }, slots });
     } catch (error) {
         next(error);
     }
 }
 
-module.exports = { createCourt, listMyCourts, listCourtsByLocation, getAvailability };
+module.exports = { createCourt, listMyCourts, listCourtsByLocation, listLocations, getAvailability, buildCityList };

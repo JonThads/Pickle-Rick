@@ -57,12 +57,13 @@ folders depend on accounts, tokens and resources created earlier.
 | --- | --- |
 | Smoke | Health, Readiness (successful `/ready` only; the 503 path is not simulated) and Prometheus response contracts (PR-83) |
 | Auth | Register/login for both roles, duplicate/invalid/missing input, unauthenticated access, profile update, multipart photo upload/retrieval, password-confirmed deletion and stale tokens (BR-01/02/08, FR-01/12, UC-01/02/06) |
-| Court Management | Manual/auto creation, duplicate name, role checks, owned lists, location filter, 24-slot availability (BR-04/05, FR-02, UC-03) |
+| Court Management | Manual/auto creation, duplicate name, role checks, owned lists, city list (PR-136), case/space-insensitive location filter, blank/repeated location rejection, 24-slot availability (BR-04/05, FR-02, UC-03) |
 | Player Bookings | Auto/manual creation, duplicate own request, approved-slot conflict, missing input, own list, foreign cancellation rejection (BR-03/06, FR-03–06) |
 | Booking Acceptance | Owner approval/cancellation, foreign-admin read/approve/cancel rejection and unchanged pending status, wrong-role rejection, approved-slot availability (BR-04/05, FR-04/06, UC-05-03) |
 | Notifications - PR-33 | Unauthenticated rejection, own-only listing with unread count, only admin approval and admin cancellation notify (the player's own cancellation creates none), another player cannot mark a notification read and it stays unread, mark-as-read, repeated mark-as-read keeps the count, malformed id, malformed paging cursor (`400`), another player's id as a cursor reveals nothing, mark-all-read (FR-13, NFR-03, UC-05-03) |
 | Pasalo | Join, incoming/outgoing, foreign responder, acceptance/rejection, seven joiners plus owner, join and approval rejection at capacity (FR-07/08, Pasalo Rules) |
 | Pasalo Atomic Approval - PR-123 | Two overlapping approvals for one remaining place, persisted eight-player roster, approved/disapproved replay conflicts, and disapproval at full capacity (FR-08, NFR-01) |
+| Book In Any City - PR-136 | Court in a city the player is not registered in: city list shows it once, variant search finds it, booking and Pasalo join work, profile location unchanged; unrelated, pending and declined viewers get a head count with no names, photos or roster fields, owner and approved member keep the roster (BR-02, FR-03/07/08, UC-03, UC-05-01/02) |
 | Items | CRUD, foreign admin/player rejection, wrong-court item, unchanged stock after forbidden writes, persisted edits/deletion (BR-07, FR-10, UC-04) |
 | Cleanup | Delete remaining accounts via API and verify tokens return 401; admin deletion cascades courts, bookings, join requests and inventory (BR-08, FR-12, UC-06) |
 

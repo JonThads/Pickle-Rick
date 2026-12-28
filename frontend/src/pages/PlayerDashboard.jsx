@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -11,6 +11,14 @@ import PickleballWatermark from '../components/PickleballWatermark.jsx';
 import Toast from '../components/Toast.jsx';
 import NotificationsPanel from '../components/NotificationsPanel.jsx';
 import { todayKey } from '../utils/date.js';
+import {
+  buildCityOptions,
+  createRequestGate,
+  matchCityOption,
+  normalizeCity,
+  sameCity,
+  slotSeatCount,
+} from '../utils/courtSearch.js';
 
 // Maps raw API error strings to short, player-friendly copy. Unknown
 // messages pass through unchanged so nothing is ever hidden.
@@ -114,72 +122,161 @@ function groupConsecutiveBookings(bookings) {
 }
 
 export default function PlayerDashboard() {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
+  // PR-136 / BR-02: the profile location is the HOME city - the default
+  // search. Browsing or booking elsewhere never touches the profile.
+  const homeCity = normalizeCity(user?.location);
+  // Everything below belongs to one login session; a different account (or a
+  // login in another tab) resets it.
+  const sessionKey = `${user?.id ?? ''}|${token ?? ''}`;
+
+  const [city, setCity] = useState(homeCity);
+  const [cityOptions, setCityOptions] = useState(() => buildCityOptions([], homeCity));
+  const [locationsError, setLocationsError] = useState(null);
   const [courts, setCourts] = useState([]);
-  const [location, setLocation] = useState('Davao');
+  const [courtsLoading, setCourtsLoading] = useState(Boolean(homeCity));
+  const [courtsError, setCourtsError] = useState(null);
   const [error, setError] = useState(null);
 
   const [selectedCourt, setSelectedCourt] = useState(null);
   const [bookingDate, setBookingDate] = useState(todayKey());
   const [showCalendar, setShowCalendar] = useState(false);
   const [slots, setSlots] = useState([]);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [slotsError, setSlotsError] = useState(null);
   const [expandedHour, setExpandedHour] = useState(null);
 
   const [bookings, setBookings] = useState([]);
   const [incoming, setIncoming] = useState([]);
   const [outgoing, setOutgoing] = useState([]);
+  // For a retry of the city list.
+  const [locationsTry, setLocationsTry] = useState(0);
+  const [courtsTry, setCourtsTry] = useState(0);
 
-  async function loadCourts(loc) {
-    try {
-      const { courts } = await api.listCourts(loc);
-      setCourts(courts);
-    } catch (err) {
-      setError(err.message);
-    }
+  // One "latest wins" gate per kind of request (see utils/courtSearch.js).
+  // `account` covers data that belongs to the login session; `courtsGate` and
+  // `slotsGate` additionally go stale whenever the city / court / date change.
+  const gates = useRef(null);
+  if (!gates.current) {
+    gates.current = { account: createRequestGate(), locations: createRequestGate(), courts: createRequestGate(), slots: createRequestGate() };
   }
+  const { account: accountGate, locations: locationsGate, courts: courtsGate, slots: slotsGate } = gates.current;
 
-  async function loadBookings() {
+  // New session (first load, account switch, login in another tab): drop the
+  // previous account's state and ignore anything still in flight for it.
+  useEffect(() => {
+    const accountId = accountGate.start();
+    setCity(homeCity);
+    setCourts([]);
+    setCourtsError(null);
+    setSelectedCourt(null);
+    setSlots([]);
+    setSlotsError(null);
+    setExpandedHour(null);
+    setShowCalendar(false);
+    setBookings([]);
+    setIncoming([]);
+    setOutgoing([]);
+    setError(null);
+    loadBookings(accountId);
+    loadJoinRequests(accountId);
+    return () => accountGate.invalidate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey]);
+
+  // City list (decision 4: the server trims, de-duplicates and sorts; the
+  // home city is added when it has no courts so it stays selectable).
+  useEffect(() => {
+    const id = locationsGate.start();
+    setLocationsError(null);
+    setCityOptions(buildCityOptions([], homeCity));
+    api.listCourtLocations()
+      .then(({ locations }) => {
+        if (!locationsGate.isCurrent(id)) return;
+        setCityOptions(buildCityOptions(locations, homeCity));
+      })
+      .catch((err) => {
+        if (locationsGate.isCurrent(id)) setLocationsError(err.message);
+      });
+    return () => locationsGate.invalidate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey, locationsTry]);
+
+  // Courts for the chosen city. The cleanup makes the reply to any earlier
+  // city stale, so A -> B -> A can never show B's (or the first A's) courts.
+  useEffect(() => {
+    setCourts([]);
+    setCourtsError(null);
+    if (!city) {
+      setCourtsLoading(false);
+      return undefined;
+    }
+    const id = courtsGate.start();
+    setCourtsLoading(true);
+    api.listCourts(city)
+      .then(({ courts }) => {
+        if (!courtsGate.isCurrent(id)) return;
+        setCourts(courts);
+        setCourtsLoading(false);
+      })
+      .catch((err) => {
+        if (!courtsGate.isCurrent(id)) return;
+        setCourtsError(err.message);
+        setCourtsLoading(false);
+      });
+    return () => courtsGate.invalidate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [city, sessionKey, courtsTry]);
+
+  async function loadBookings(accountId) {
     try {
       const { bookings } = await api.listMyBookings();
-      setBookings(bookings);
+      if (accountGate.isCurrent(accountId)) setBookings(bookings);
     } catch (err) {
-      setError(err.message);
+      if (accountGate.isCurrent(accountId)) setError(err.message);
     }
   }
 
-  async function loadJoinRequests() {
+  async function loadJoinRequests(accountId) {
     try {
       const [{ joinRequests: inc }, { joinRequests: out }] = await Promise.all([
         api.listIncomingJoinRequests(),
         api.listOutgoingJoinRequests(),
       ]);
+      if (!accountGate.isCurrent(accountId)) return;
       setIncoming(inc);
       setOutgoing(out);
     } catch (err) {
-      setError(err.message);
+      if (accountGate.isCurrent(accountId)) setError(err.message);
     }
   }
 
-  useEffect(() => {
-    loadCourts(location);
-    loadBookings();
-    loadJoinRequests();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
+  // Availability for the selected court + date. Each call takes a fresh id, so
+  // only the newest reply is applied; the effect cleanup (court / date / city
+  // / account change) makes every reply still in flight stale.
   async function loadSlots() {
     if (!selectedCourt) return;
+    const id = slotsGate.start();
+    setSlotsLoading(true);
+    setSlotsError(null);
     try {
       const { slots } = await api.getCourtAvailability(selectedCourt.id, bookingDate);
+      if (!slotsGate.isCurrent(id)) return;
       setSlots(slots);
     } catch (err) {
-      setError(err.message);
+      if (slotsGate.isCurrent(id)) setSlotsError(err.message);
+    } finally {
+      if (slotsGate.isCurrent(id)) setSlotsLoading(false);
     }
   }
 
   useEffect(() => {
-    loadSlots();
+    setSlots([]);
     setExpandedHour(null);
+    setSlotsLoading(false);
+    setSlotsError(null);
+    loadSlots();
+    return () => slotsGate.invalidate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCourt, bookingDate]);
 
@@ -188,8 +285,23 @@ export default function PlayerDashboard() {
     setBookingDate(todayKey());
   }
 
+  // Decision 3: changing city clears the selected court, its availability, the
+  // open hour and (with them) any unconfirmed slot. The court/slot effects'
+  // cleanups also invalidate the requests still in flight for the old city.
+  function handleCityChange(next) {
+    const nextCity = normalizeCity(next);
+    if (nextCity === city) return;
+    setCity(nextCity);
+    setSelectedCourt(null);
+    setSlots([]);
+    setExpandedHour(null);
+    setShowCalendar(false);
+    setBookingDate(todayKey());
+  }
+
   async function refreshAfterAction() {
-    await Promise.all([loadSlots(), loadBookings(), loadJoinRequests()]);
+    const accountId = accountGate.start(); // this action's own session id
+    await Promise.all([loadSlots(), loadBookings(accountId), loadJoinRequests(accountId)]);
   }
 
   async function handleSlotClick(slot) {
@@ -236,10 +348,41 @@ export default function PlayerDashboard() {
 
       <Toast title={errorTitle(error)} message={friendlyError(error)} onClose={() => setError(null)} />
 
-      <div style={{ display: 'flex', gap: '0.5rem', maxWidth: 320, marginBottom: '1.5rem' }}>
-        <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location, e.g. Davao" />
-        <button onClick={() => loadCourts(location)}>Search</button>
+      {/* PR-136: pick any city; the profile location is only the default. */}
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'flex-end', maxWidth: 520, marginBottom: '0.5rem' }}>
+        <label style={{ flex: 1, minWidth: 180 }}>
+          City
+          <select
+            value={city ? matchCityOption(cityOptions, city) : ''}
+            onChange={(e) => handleCityChange(e.target.value)}
+          >
+            {!city && <option value="">Choose a city</option>}
+            {cityOptions.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => handleCityChange(homeCity)}
+          disabled={!homeCity || sameCity(city, homeCity)}
+          title={homeCity ? `Back to ${homeCity}` : 'Set your location in Profile to have a home city'}
+        >
+          Use home city
+        </button>
       </div>
+      {!homeCity && !city && (
+        <p style={{ color: 'var(--color-ink-muted)' }}>Choose a city to see its courts. You can save a home city in your profile.</p>
+      )}
+      {locationsError && (
+        <p role="alert" style={{ color: 'var(--color-ink-muted)' }}>
+          Couldn't load the city list ({locationsError}).{' '}
+          <button type="button" className="secondary" onClick={() => setLocationsTry((n) => n + 1)}>Try again</button>
+        </p>
+      )}
+      <div style={{ marginBottom: '1rem' }} />
+
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         {courts.map((court, i) => (
@@ -259,6 +402,11 @@ export default function PlayerDashboard() {
               <div className="card motif-card" style={{ marginTop: '0.5rem', padding: 0, overflow: 'visible' }}>
                 <div style={{ padding: '1.25rem', position: 'relative' }}>
                   <CourtLinePattern lines="both" />
+                  {/* PR-136: say where the booking is before any slot is confirmed. */}
+                  <p className="label-tag" style={{ position: 'relative', margin: '0 0 0.75rem' }}>
+                    Booking at {court.name} in {court.location}
+                    {homeCity && !sameCity(court.location, homeCity) ? ` (not your home city, ${homeCity})` : ''}
+                  </p>
                   <div style={{ position: 'relative', display: 'inline-block', marginBottom: '1rem' }}>
                     <button type="button" className="secondary" onClick={() => setShowCalendar((s) => !s)}>
                       {bookingDate}
@@ -272,9 +420,18 @@ export default function PlayerDashboard() {
                     )}
                   </div>
 
+                {slotsLoading && <p style={{ position: 'relative', color: 'var(--color-ink-muted)' }}>Loading availability…</p>}
+                {slotsError && (
+                  <p role="alert" style={{ position: 'relative', color: 'var(--color-ink-muted)' }}>
+                    Couldn't load availability ({slotsError}).{' '}
+                    <button type="button" className="secondary" onClick={loadSlots}>Try again</button>
+                  </p>
+                )}
                 <div className="slot-grid" style={{ position: 'relative' }}>
                   {slots.map((slot) => {
-                    const seatCount = slot.players ? slot.players.length + 1 : null; // +1 for the owner
+                    // PR-136: outsiders get only `playerCount` (owner + approved
+                    // members), never names; owners/members also get the roster.
+                    const seatCount = slotSeatCount(slot);
                     return (
                       <button
                         type="button"
@@ -318,8 +475,17 @@ export default function PlayerDashboard() {
             )}
           </div>
         ))}
-        {courts.length === 0 && (
-          <p style={{ color: 'var(--color-ink-muted)' }}>No courts found in that location yet.</p>
+        {courtsLoading && <p style={{ color: 'var(--color-ink-muted)' }}>Loading courts…</p>}
+        {courtsError && (
+          <p role="alert" style={{ color: 'var(--color-ink-muted)' }}>
+            Couldn't load courts in {city} ({courtsError}).{' '}
+            <button type="button" className="secondary" onClick={() => setCourtsTry((n) => n + 1)}>Try again</button>
+          </p>
+        )}
+        {/* Decision 1: a home city without courts stays selected, with this
+            empty state, and another city can be chosen. */}
+        {city && !courtsLoading && !courtsError && courts.length === 0 && (
+          <p style={{ color: 'var(--color-ink-muted)' }}>No courts in {city} yet. Choose another city above.</p>
         )}
       </div>
 

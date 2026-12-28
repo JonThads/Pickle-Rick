@@ -38,20 +38,40 @@ async function findCourtsByAdmin(adminId) {
 }
 
 /**
- * List every court in a given location (Business Rules doc: "Players can
- * only see and book Courts that are in their location").
+ * PR-136 / BR-02: list every court in a city. Players may search any city, so
+ * the match ignores letter case and surrounding whitespace ("davao " finds
+ * "Davao"). Uses the same trim set as findLocationCounts so discovery and
+ * search always agree. The parameter is still bound ($1), never concatenated.
  */
 
 async function findCourtsByLocation(location) {
   const result = await pool.query(
     `SELECT *
      FROM courts
-     WHERE location = $1
+     WHERE lower(btrim(location, E' \\t\\r\\n')) = lower(btrim($1::text, E' \\t\\r\\n'))
      ORDER BY created_at DESC`, [location]
   );
 
   return result.rows;
 }
+
+/**
+ * PR-136: every stored spelling of every court location with how many courts
+ * use it (trimmed, blanks excluded). The controller folds case variants into
+ * one city; this stays plain SQL.
+ */
+
+async function findLocationCounts() {
+  const result = await pool.query(
+    `SELECT btrim(location, E' \\t\\r\\n') AS location, COUNT(*)::int AS court_count
+     FROM courts
+     WHERE btrim(location, E' \\t\\r\\n') <> ''
+     GROUP BY btrim(location, E' \\t\\r\\n')`
+  );
+
+  return result.rows;
+}
+
 
 async function findCourtById(id) {
   const result = await pool.query(
@@ -63,4 +83,4 @@ async function findCourtById(id) {
   return result.rows[0] || null;
 }
 
-module.exports = { createCourt, findCourtsByAdmin, findCourtsByLocation, findCourtById };
+module.exports = { createCourt, findCourtsByAdmin, findCourtsByLocation, findLocationCounts, findCourtById };
