@@ -1,7 +1,7 @@
 # 🥒 Pickle Rick - Pickleball Court Management & Reservation System
 
 Pickle Rick is a two-sided web app that combines a **Pickleball Court Management System** for Admins with a **Reservation System** for Players in one platform.
-Admins manage courts, inventory, and bookings; Players find courts in their location, reserve time slots, and split games with other Players through "Pasalo" join requests — all in one place.
+Admins manage courts, inventory, and bookings; Players find courts in their home city or any other city they travel to, reserve time slots, and split games with other Players through "Pasalo" join requests — all in one place.
 
 ---
 
@@ -16,7 +16,8 @@ Admins manage courts, inventory, and bookings; Players find courts in their loca
   - Per-court **Auto-Approval** or **Manual Approval** booking mode
 
 - **Bookings** (Player)
-  - Book a court's open hour time slots, filtered to the Player's own location
+  - Book a court's open hour time slots. The search opens on the Player's profile location (home city); Players can pick any city from a list built from existing courts (`GET /api/courts/locations`, then `GET /api/courts?location=`, which ignores letter case and surrounding spaces) and book there without changing their profile
+  - Only a booking's owner and approved members see who is playing; other Players see just the player count
   - Consecutive slots booked by the same Player merge into a single block in the UI
   - Manual-approval courts require Admin sign-off before a slot is confirmed
 

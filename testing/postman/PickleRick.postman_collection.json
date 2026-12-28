@@ -2591,6 +2591,182 @@
           ]
         },
         {
+          "name": "Locations - Unauthenticated",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "noauth"
+            },
+            "url": "{{baseUrl}}/api/courts/locations",
+            "description": "PR-136 / AC-02, FR-03. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-02, FR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Locations - Player",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/locations",
+            "description": "PR-136 / AC-02, AC-07, FR-03. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-02, AC-07, FR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().locations).to.be.an('array');",
+                  "pm.response.json().locations.forEach(l=>pm.expect(l).to.be.a('string').and.not.empty);",
+                  "});",
+                  "pm.test('expected behavior', () => { const l=pm.response.json().locations;pm.expect(l.every(x=>x===x.trim())).to.be.true;pm.expect(new Set(l.map(x=>x.toLowerCase())).size).to.eql(l.length);pm.expect(l).to.eql([...l].sort((a,b)=>a.localeCompare(b,'en',{sensitivity:'base'})));pm.expect(l).to.include(pm.collectionVariables.get('testLocation')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Courts - Case And Space Variant",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts?location={{testLocationVariant}}",
+            "description": "PR-136 / AC-02, FR-03. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mixed case plus surrounding spaces: the server must still match the stored city.",
+                  "pm.collectionVariables.set('testLocationVariant', encodeURIComponent('  ' + pm.collectionVariables.get('testLocation').toUpperCase() + '  '));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-02, FR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().courts).to.be.an('array');",
+                  "});",
+                  "pm.test('expected behavior', () => { const rows=pm.response.json().courts;pm.expect(rows.map(c=>c.id)).to.include(pm.collectionVariables.get('courtId'));rows.forEach(c=>pm.expect(c.location.trim().toLowerCase()).to.eql(pm.collectionVariables.get('testLocation').toLowerCase())); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Courts - Blank Location",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts?location=%20%20",
+            "description": "PR-136 / AC-02, FR-03. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-02, FR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Courts - Repeated Location",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts?location=a&location=b",
+            "description": "PR-136 / AC-02, FR-03. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-02, FR-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Get Availability",
           "request": {
             "method": "GET",
@@ -5084,6 +5260,43 @@
           ]
         },
         {
+          "name": "Roster Hidden - Pending Requester",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{autoCourtId}}/availability?date={{bookingDate}}",
+            "description": "PR-136 / AC-05, FR-07. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-05, FR-07: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.slots).to.be.an('array').with.lengthOf(24);",
+                  "body.slots.forEach((slot,hour)=>pm.expect(slot.startHour).to.eql(hour));",
+                  "});",
+                  "pm.test('expected behavior', () => { const slot=pm.response.json().slots[8];pm.expect(slot.status).to.eql('mine-join-pending');pm.expect(slot.playerCount).to.eql(8);pm.expect(slot).to.not.have.any.keys('players','ownerName','ownerPhotoUrl');pm.expect(JSON.stringify(slot)).to.not.match(/full_name|photo|PM (player|joiner)/i);pm.expect(slot.bookingId).to.be.a('string').and.not.empty; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Disapprove - Pending Extra Request",
           "request": {
             "method": "PATCH",
@@ -5164,6 +5377,43 @@
                   "pm.expect(pm.response.json().joinRequests).to.be.an('array');",
                   "});",
                   "pm.test('expected behavior', () => { pm.expect(pm.response.json().joinRequests.find(r=>r.id===pm.collectionVariables.get('extraJoinId')).status).to.eql('disapproved'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Roster Hidden - Declined Requester",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{autoCourtId}}/availability?date={{bookingDate}}",
+            "description": "PR-136 / AC-05, FR-07. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-05, FR-07: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.slots).to.be.an('array').with.lengthOf(24);",
+                  "body.slots.forEach((slot,hour)=>pm.expect(slot.startHour).to.eql(hour));",
+                  "});",
+                  "pm.test('expected behavior', () => { const slot=pm.response.json().slots[8];pm.expect(slot.status).to.eql('mine-join-disapproved');pm.expect(slot.playerCount).to.eql(8);pm.expect(slot).to.not.have.any.keys('players','ownerName','ownerPhotoUrl');pm.expect(JSON.stringify(slot)).to.not.match(/full_name|photo|PM (player|joiner)/i);pm.expect(slot.bookingId).to.be.a('string').and.not.empty; });"
                 ]
               }
             }
@@ -6225,6 +6475,586 @@
                   "body.slots.forEach((slot,hour)=>{pm.expect(slot.startHour).to.eql(hour);pm.expect(slot.status).to.be.a('string');});",
                   "});",
                   "pm.test('expected behavior', () => { const slot=pm.response.json().slots[18];pm.expect(slot.status).to.eql('mine-approved');pm.expect(slot.players).to.have.lengthOf(7);pm.expect(slot.players.map(p=>p.player_id)).not.to.include(pm.collectionVariables.get('playerId'));pm.expect(new Set(slot.players.map(p=>p.player_id)).size).to.eql(7); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Book In Any City - PR-136",
+      "item": [
+        {
+          "name": "Create Court - Travel City",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts",
+            "description": "PR-136 / AC-03, FR-14. Run the full collection in order; IDs and tokens belong to this run only.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Travel {{runId}}\",\n  \"address\": \"Postman fixture court\",\n  \"location\": \"{{travelLocation}}\",\n  \"hourlyRatePhp\": 500,\n  \"approvalType\": \"auto\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A city nobody in this run is registered in: the player below is travelling.",
+                  "pm.collectionVariables.set('travelLocation', 'PM-Travel-' + pm.collectionVariables.get('runId').slice(0, 8));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-03, FR-14: verify the contract before using any response as test setup.",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.court).to.be.an('object');",
+                  "pm.expect(body.court).to.include.all.keys(\"id\", \"location\");",
+                  "if (pm.response.code < 300) pm.collectionVariables.set('travelCourtId', body.court.id);",
+                  "});",
+                  "pm.test('expected behavior', () => { pm.expect(pm.response.json().court.location).to.eql(pm.collectionVariables.get('travelLocation')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Locations - Travel City Listed Once",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/locations",
+            "description": "PR-136 / AC-02, AC-07. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-02, AC-07: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().locations).to.be.an('array');",
+                  "});",
+                  "pm.test('expected behavior', () => { const l=pm.response.json().locations;const t=pm.collectionVariables.get('travelLocation');pm.expect(l.filter(x=>x.toLowerCase()===t.toLowerCase())).to.eql([t]);pm.expect(l).to.include(pm.collectionVariables.get('testLocation')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Courts - Travel City Variant",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts?location={{travelLocationVariant}}",
+            "description": "PR-136 / AC-02, AC-03. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mixed case plus surrounding spaces: the server must still match the stored city.",
+                  "pm.collectionVariables.set('travelLocationVariant', encodeURIComponent('  ' + pm.collectionVariables.get('travelLocation').toUpperCase() + '  '));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-02, AC-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().courts).to.be.an('array');",
+                  "});",
+                  "pm.test('expected behavior', () => { const rows=pm.response.json().courts;pm.expect(rows.map(c=>c.id)).to.include(pm.collectionVariables.get('travelCourtId'));pm.expect(rows.map(c=>c.id)).to.not.include(pm.collectionVariables.get('courtId')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Availability - Court Reports Its City",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{travelCourtId}}/availability?date={{bookingDate}}",
+            "description": "PR-136 / AC-04. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-04: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.slots).to.be.an('array').with.lengthOf(24);",
+                  "body.slots.forEach((slot,hour)=>pm.expect(slot.startHour).to.eql(hour));",
+                  "pm.expect(pm.response.json().court).to.include.all.keys('id','approvalType','location');",
+                  "});",
+                  "pm.test('expected behavior', () => { pm.expect(pm.response.json().court.location).to.eql(pm.collectionVariables.get('travelLocation')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Booking - Outside Home City",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/bookings",
+            "description": "PR-136 / AC-03, FR-14. Run the full collection in order; IDs and tokens belong to this run only.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"courtId\": \"{{travelCourtId}}\",\n  \"bookingDate\": \"{{bookingDate}}\",\n  \"startHour\": 14\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-03, FR-14: verify the contract before using any response as test setup.",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.booking).to.be.an('object');",
+                  "pm.expect(body.booking).to.include.all.keys(\"id\", \"court_id\", \"status\");",
+                  "if (pm.response.code < 300) pm.collectionVariables.set('travelBookingId', body.booking.id);",
+                  "});",
+                  "pm.test('expected behavior', () => { pm.expect(pm.response.json().booking.status).to.eql('approved'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Me - Home City Unchanged After Travel Booking",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/auth/me",
+            "description": "PR-136 / AC-03, FR-14. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-03, FR-14: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().user).to.be.an('object');",
+                  "});",
+                  "pm.test('expected behavior', () => { pm.expect(pm.response.json().user.location).to.eql(pm.collectionVariables.get('testLocation')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Availability - Unrelated Player Sees Count Only",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{travelCourtId}}/availability?date={{bookingDate}}",
+            "description": "PR-136 / AC-05, FR-07. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-05, FR-07: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.slots).to.be.an('array').with.lengthOf(24);",
+                  "body.slots.forEach((slot,hour)=>pm.expect(slot.startHour).to.eql(hour));",
+                  "});",
+                  "pm.test('expected behavior', () => { const slot=pm.response.json().slots[14];pm.expect(slot.status).to.eql('approved');pm.expect(slot.playerCount).to.eql(1);pm.expect(slot).to.not.have.any.keys('players','ownerName','ownerPhotoUrl');pm.expect(JSON.stringify(slot)).to.not.match(/full_name|photo|PM (player|joiner)/i);pm.expect(slot.bookingId).to.be.a('string').and.not.empty; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Availability - Owner Keeps Roster",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{travelCourtId}}/availability?date={{bookingDate}}",
+            "description": "PR-136 / AC-05, FR-07. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-05, FR-07: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.slots).to.be.an('array').with.lengthOf(24);",
+                  "body.slots.forEach((slot,hour)=>pm.expect(slot.startHour).to.eql(hour));",
+                  "});",
+                  "pm.test('expected behavior', () => { const slot=pm.response.json().slots[14];pm.expect(slot.status).to.eql('mine-approved');pm.expect(slot.playerCount).to.eql(1);pm.expect(slot.ownerName).to.be.a('string').and.not.empty;pm.expect(slot.players).to.be.an('array').with.lengthOf(0); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Join - Outside Home City",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/bookings/{{travelBookingId}}/join",
+            "description": "PR-136 / AC-03, AC-05, FR-08. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-03, AC-05, FR-08: verify the contract before using any response as test setup.",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.joinRequest).to.be.an('object');",
+                  "pm.expect(body.joinRequest).to.include.all.keys(\"id\", \"booking_id\", \"player_id\", \"status\");",
+                  "if (pm.response.code < 300) pm.collectionVariables.set('travelJoinId', body.joinRequest.id);",
+                  "});",
+                  "pm.test('expected behavior', () => { pm.expect(pm.response.json().joinRequest.status).to.eql('pending'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Availability - Pending Requester Count Only",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{travelCourtId}}/availability?date={{bookingDate}}",
+            "description": "PR-136 / AC-05, AC-07. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-05, AC-07: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.slots).to.be.an('array').with.lengthOf(24);",
+                  "body.slots.forEach((slot,hour)=>pm.expect(slot.startHour).to.eql(hour));",
+                  "});",
+                  "pm.test('expected behavior', () => { const slot=pm.response.json().slots[14];pm.expect(slot.status).to.eql('mine-join-pending');pm.expect(slot.playerCount).to.eql(1);pm.expect(slot).to.not.have.any.keys('players','ownerName','ownerPhotoUrl');pm.expect(JSON.stringify(slot)).to.not.match(/full_name|photo|PM (player|joiner)/i);pm.expect(slot.bookingId).to.be.a('string').and.not.empty; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve - Travel Join Request",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{travelJoinId}}",
+            "description": "PR-136 / AC-05, FR-08. Run the full collection in order; IDs and tokens belong to this run only.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approve\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-05, FR-08: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().joinRequest).to.be.an('object');",
+                  "pm.expect(pm.response.json().joinRequest).to.include.all.keys(\"id\", \"booking_id\", \"player_id\", \"status\");",
+                  "});",
+                  "pm.test('expected behavior', () => { pm.expect(pm.response.json().joinRequest.status).to.eql('approved'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Availability - Approved Member Sees Roster",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{travelCourtId}}/availability?date={{bookingDate}}",
+            "description": "PR-136 / AC-05, AC-07. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-05, AC-07: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.slots).to.be.an('array').with.lengthOf(24);",
+                  "body.slots.forEach((slot,hour)=>pm.expect(slot.startHour).to.eql(hour));",
+                  "});",
+                  "pm.test('expected behavior', () => { const slot=pm.response.json().slots[14];pm.expect(slot.status).to.eql('mine-approved');pm.expect(slot.playerCount).to.eql(2);pm.expect(slot.players).to.be.an('array').with.lengthOf(1);pm.expect(slot.players[0].player_id).to.eql(pm.collectionVariables.get('playerTwoId')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Availability - Other Player Counts Owner Plus Member",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{travelCourtId}}/availability?date={{bookingDate}}",
+            "description": "PR-136 / AC-05, AC-07. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-05, AC-07: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.slots).to.be.an('array').with.lengthOf(24);",
+                  "body.slots.forEach((slot,hour)=>pm.expect(slot.startHour).to.eql(hour));",
+                  "});",
+                  "pm.test('expected behavior', () => { const slot=pm.response.json().slots[14];pm.expect(slot.status).to.eql('approved');pm.expect(slot.playerCount).to.eql(2);pm.expect(slot).to.not.have.any.keys('players','ownerName','ownerPhotoUrl');pm.expect(JSON.stringify(slot)).to.not.match(/full_name|photo|PM (player|joiner)/i);pm.expect(slot.bookingId).to.be.a('string').and.not.empty; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Me - Joiner Home City Unchanged",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/auth/me",
+            "description": "PR-136 / AC-03. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-136 / AC-03: verify the contract before using any response as test setup.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().user).to.be.an('object');",
+                  "});",
+                  "pm.test('expected behavior', () => { pm.expect(pm.response.json().user.location).to.eql(pm.collectionVariables.get('testLocation')); });"
                 ]
               }
             }
@@ -8269,6 +9099,30 @@
     },
     {
       "key": "notificationId",
+      "value": ""
+    },
+    {
+      "key": "testLocationVariant",
+      "value": ""
+    },
+    {
+      "key": "travelLocation",
+      "value": ""
+    },
+    {
+      "key": "travelLocationVariant",
+      "value": ""
+    },
+    {
+      "key": "travelCourtId",
+      "value": ""
+    },
+    {
+      "key": "travelBookingId",
+      "value": ""
+    },
+    {
+      "key": "travelJoinId",
       "value": ""
     }
   ]

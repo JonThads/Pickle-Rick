@@ -67,7 +67,7 @@ than silently overwritten:
 | Logout | "⚠️ VERIFY" | **✅ Done** — NavBar + AuthContext, with Playwright coverage |
 | Profile photo upload | "🔨 TODO" | **✅ Done** — `POST /api/auth/me/photo` + multer middleware |
 | Inventory management | "🎓 Reserved learning exercise, not started" | **✅ Done** — full CRUD, court-ownership scoped, admin UI built |
-| Location-based court visibility | "🔨 TODO" | **✅ Done** — `findCourtsByLocation` + index |
+| Location-based court visibility | "🔨 TODO" | **✅ Done** — `findCourtsByLocation` + index; superseded 2026-12-28 (PR-136): the profile location is now the home-city default and players may search and book in any city |
 | Consecutive-slot merging | "🔨 TODO" | **✅ Done** — `groupConsecutiveBookings` in `PlayerDashboard.jsx` |
 | 8-player Pasalo cap | "🔨 TODO" | **✅ Done** — `MAX_PLAYERS_PER_BOOKING`, enforced on request *and* approve |
 | Auto-cancel competing bookings | "🔨 TODO" | **✅ Done** — `cancelOtherPendingBookingsForSlot` |
@@ -128,7 +128,7 @@ delivered** and is now the critical path for a portfolio piece.
 | BR-05, UC-03 | Admin court list + add court | ✅ | `listMyCourts`, `createCourt` |
 | UC-03 | Name, address, location, hourly rate (PHP), approval type | ✅ | All six columns present and captured |
 | BR-04, FR-02 | Per-court auto/manual approval toggle | ✅ | `courts.approval_type` |
-| Rules §Booking | Players see only their own location's courts | ✅ | `findCourtsByLocation` + `idx_courts_location` |
+| Rules §Booking | Home-city default; players may search and book courts in any city (changed by PR-136, was "own location only") | ✅ | `findCourtsByLocation` (case/space-insensitive), `GET /api/courts/locations` |
 | Rules §Admin | **One court per name per admin** | 🐞 **DEFECT** | No unique constraint, no controller check |
 | BRD §Processes | Admin cancels a player's booking | 🟡 | Works, but any admin can cancel any court's booking — see §5 |
 
