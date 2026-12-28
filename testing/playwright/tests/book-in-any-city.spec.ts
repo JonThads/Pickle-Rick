@@ -241,6 +241,79 @@ test('CITY-06-002: a delayed availability answer for a previous city is ignored'
     await expect(page.getByText(/^Booking at /)).toHaveCount(0);
 });
 
+test('CITY-03-002: court cards and the booking heading spell a city one way, whatever the stored case or spaces', async ({ page, request }) => {
+    const base = tag();
+    const city = `Spell-${base}`;
+    const admin = await register(request, 'admin', 'Anywhere', 'admin');
+    const player = await register(request, 'player', city, 'player');
+    const plain = await createCourt(request, admin, city);
+    const padded = await createCourt(request, admin, `  ${city.toUpperCase()}  `);
+    // A second city so the picker's list comes from the server before we read it.
+    await createCourt(request, admin, `Zulu-${base}`);
+
+    await logIn(page, player);
+    const options = page.getByLabel('City').locator('option');
+    const cityOption = options.filter({ hasText: new RegExp(`^\\s*${city}\\s*$`, 'i') });
+    await expect(options.filter({ hasText: `Zulu-${base}` })).toHaveCount(1);
+    await expect(cityOption).toHaveCount(1);
+    // The spelling the picker offers is the one every card and heading must use.
+    const spelling = (await cityOption.first().textContent())!.trim();
+    await page.getByLabel('City').selectOption({ label: spelling });
+
+    for (const court of [plain, padded]) {
+        await expect(courtCard(page, court.name)).toBeVisible();
+        await expect(courtCard(page, court.name).locator('.label-tag').first()).toHaveText(spelling);
+    }
+    await courtCard(page, padded.name).getByRole('button', { name: 'Book', exact: true }).click();
+    await expect(page.getByText(`Booking at ${padded.name} in ${spelling}`, { exact: true })).toBeVisible();
+});
+
+test('CITY-06-003: a delayed booking answer never restores the previous court\'s availability', async ({ page, request }) => {
+    const a = `Alpha-${tag()}`, b = `Bravo-${tag()}`;
+    const admin = await register(request, 'admin', a, 'admin');
+    const player = await register(request, 'player', a, 'player');
+    const courtA = await createCourt(request, admin, a);
+    const courtB = await createCourt(request, admin, b);
+
+    // Hold back the booking POST for court A until the test releases it.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let held = 0;
+    await page.route(url => url.pathname === '/api/bookings', async (route, req) => {
+        if (req.method() !== 'POST') return route.continue();
+        held++;
+        await gate;
+        await route.continue();
+    });
+    let availabilityOfA = 0;
+    page.on('request', req => { if (req.url().includes(`/courts/${courtA.id}/availability`)) availabilityOfA++; });
+
+    await logIn(page, player);
+    await courtCard(page, courtA.name).getByRole('button', { name: 'Book', exact: true }).click();
+    await expect(page.locator('.slot-grid .slot-button')).toHaveCount(24);
+    await page.locator('.slot-grid').getByRole('button', { name: /^9AM\s+Book$/ }).click();
+    await expect.poll(() => held).toBe(1);          // A's booking is in flight
+
+    // Meanwhile the player moves to city B and opens court B.
+    await page.getByLabel('City').selectOption(b);
+    await courtCard(page, courtB.name).getByRole('button', { name: 'Book', exact: true }).click();
+    await expect(page.getByText(`Booking at ${courtB.name} in ${b}`)).toBeVisible();
+    await expect(page.locator('.slot-grid .slot-button')).toHaveCount(24);
+    const before = availabilityOfA;
+
+    const answered = page.waitForResponse(r => r.url() === `${apiBase}/bookings` && r.request().method() === 'POST');
+    release();                                       // A's booking now completes
+    expect((await answered).status()).toBe(201);
+
+    // The booking really exists on court A ...
+    await expect.poll(async () => (await (await call(request, '/bookings/mine', player)).json())
+        .bookings.map((x: { court_id: string }) => x.court_id)).toContain(courtA.id);
+    // ... but court B's slots stay B's: 9AM is still free, and A's availability was not reloaded.
+    await expect(page.getByText(`Booking at ${courtB.name} in ${b}`)).toBeVisible();
+    await expect(page.locator('.slot-grid').getByRole('button', { name: /^9AM\s+Book$/ })).toBeVisible();
+    expect(availabilityOfA, 'no availability reload for the previous court').toBe(before);
+});
+
 test('CITY-07-001: an unrelated player sees only the head count, never names or photos', async ({ page, request }) => {
     const home = `Home-${tag()}`, away = `Away-${tag()}`;
     const admin = await register(request, 'admin', away, 'admin');

@@ -47,8 +47,10 @@ function BrineGauge({ bookedHours, totalHours }) {
  * list and admin court list.
  * `selected`: when true and `onBook` is set, shows a "Selected" stamp
  * instead of the Book button (the mockup's expanded-court state).
+ * `locationLabel`: the city as the picker spells it (PR-136), so every card
+ * shows one spelling; falls back to the court's stored location.
  */
-export default function CourtCard({ court, bookedHours = 0, totalHours = 12, onBook, motif = 'pickleball', selected = false }) {
+export default function CourtCard({ court, bookedHours = 0, totalHours = 12, onBook, motif = 'pickleball', selected = false, locationLabel }) {
   return (
     <div className="card motif-card" style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
       {motif === 'pickle' ? <PickleWatermark size={60} rotation={14} opacity={0.12} corner="top-right" /> : <CourtLinePattern />}
@@ -57,7 +59,7 @@ export default function CourtCard({ court, bookedHours = 0, totalHours = 12, onB
       <BrineGauge bookedHours={bookedHours} totalHours={totalHours} />
 
       <div style={{ flex: 1 }}>
-        <span className="label-tag">{court.location}</span>
+        <span className="label-tag">{locationLabel ?? court.location}</span>
         <h3 style={{ fontSize: '1.15rem' }}>{court.name}</h3>
         <p style={{ color: 'var(--color-ink-muted)', margin: '0.25rem 0' }}>{court.address}</p>
         <p style={{ margin: 0 }}>

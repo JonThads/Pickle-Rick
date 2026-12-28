@@ -93,3 +93,48 @@ test('gate: invalidate() makes everything in flight stale, repeatedly', () => {
     assert.equal(gate.isCurrent(fresh), true);
   }
 });
+
+// PR-136 (Argus Medium / QA F01): a booking or Pasalo action that finishes after
+// the player switched city or court must not reload the old court's slots.
+// Models the dashboard's wiring: the view gate is invalidated on every city /
+// court / date change; an action records token() first and refreshes only if
+// that id is still current.
+test('a delayed action refreshes slots only while its view is still current', () => {
+  const view = createRequestGate();
+  const refreshed = [];
+  const startAction = (court) => {
+    const ctx = view.token();
+    return () => { if (view.isCurrent(ctx)) refreshed.push(court); };
+  };
+
+  // Same court and date: refresh runs (success path).
+  startAction('cebu-1')();
+  assert.deepEqual(refreshed, ['cebu-1']);
+
+  // Action in flight, then a city switch and another court: refresh skipped.
+  const delayed = startAction('cebu-1');
+  view.invalidate(); // city change
+  view.invalidate(); // new court selected
+  delayed();
+  assert.deepEqual(refreshed, ['cebu-1']);
+
+  // Repeated use: an action begun on the new view still refreshes.
+  startAction('davao-1')();
+  assert.deepEqual(refreshed, ['cebu-1', 'davao-1']);
+
+  // A -> B -> A back to the same court is still a different view.
+  const first = startAction('cebu-1');
+  view.invalidate();
+  view.invalidate();
+  first();
+  assert.deepEqual(refreshed, ['cebu-1', 'davao-1']);
+});
+
+test('gate token() reports the current id without starting a request', () => {
+  const gate = createRequestGate();
+  const id = gate.start();
+  assert.equal(gate.token(), id);
+  assert.equal(gate.token(), id);
+  gate.invalidate();
+  assert.equal(gate.isCurrent(id), false);
+});

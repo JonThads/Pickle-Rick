@@ -57,9 +57,11 @@ async function listMyCourts(req, res, next) {
  * so the answer never changes between requests. Result is sorted A-Z.
  * Pure function so it can be unit tested without a database.
  */
-function buildCityList(rows) {
+function buildCityMap(rows) {
     const groups = new Map();
     for (const row of rows) {
+        // String.trim() removes the same characters as the SQL trim set
+        // (Court.TRIM_CHARS), so list and search never disagree.
         const spelling = String(row.location ?? '').trim();
         if (!spelling) continue; // blank locations are never offered
         const key = spelling.toLowerCase();
@@ -67,14 +69,30 @@ function buildCityList(rows) {
         group.set(spelling, (group.get(spelling) || 0) + (Number(row.court_count) || 1));
         groups.set(key, group);
     }
-    const cities = [];
-    for (const spellings of groups.values()) {
+    const canonical = new Map(); // lower-case key -> the one displayed spelling
+    for (const [key, spellings] of groups) {
         const [best] = [...spellings.entries()].sort(
             (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
         );
-        cities.push(best[0]);
+        canonical.set(key, best[0]);
     }
-    return cities.sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }) || (a < b ? -1 : 1));
+    return canonical;
+}
+
+function buildCityList(rows) {
+    return [...buildCityMap(rows).values()].sort(
+        (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }) || (a < b ? -1 : 1)
+    );
+}
+
+/**
+ * PR-136 / FR-14: rewrite a court's stored location to the city's one displayed
+ * spelling, so cards and headings match the picker ("  cEBU " shows as "Cebu").
+ * `map` comes from buildCityMap; an unknown or blank value is just trimmed.
+ */
+function withCanonicalLocation(court, map) {
+    const trimmed = String(court.location ?? '').trim();
+    return { ...court, location: map.get(trimmed.toLowerCase()) || trimmed };
 }
 
 /**
@@ -93,8 +111,9 @@ async function listLocations(req, res, next) {
 
 /**
  * GET /api/courts?location=Davao  (any logged-in user)
- * PR-136 / BR-02: players may search any city; the profile location is only
- * their default. Matching ignores letter case and surrounding spaces.
+ * PR-136 / FR-14: players may search any city; the profile location is only
+ * their default. Matching ignores letter case and surrounding spaces, and each
+ * returned court carries the city's one displayed spelling.
  */
 
 async function listCourtsByLocation(req, res, next) {
@@ -105,8 +124,9 @@ async function listCourtsByLocation(req, res, next) {
             return res.status(400).json({ error: 'location query parameter is required' });
         }
 
-        const courts = await Court.findCourtsByLocation(location.trim());
-        res.json({ courts });
+        const found = await Court.findCourtsByLocation(location.trim());
+        const map = buildCityMap(await Court.findLocationCounts());
+        res.json({ courts: found.map((c) => withCanonicalLocation(c, map)) });
     } catch (error) {
         next(error);
     }
@@ -198,10 +218,11 @@ async function getAvailability(req, res, next) {
         }
 
         // PR-136: the court's city lets the UI show where the player is booking.
-        res.json({ court: { id: court.id, approvalType: court.approval_type, location: court.location }, slots });
+        const city = withCanonicalLocation(court, buildCityMap(await Court.findLocationCounts()));
+        res.json({ court: { id: court.id, approvalType: court.approval_type, location: city.location }, slots });
     } catch (error) {
         next(error);
     }
 }
 
-module.exports = { createCourt, listMyCourts, listCourtsByLocation, listLocations, getAvailability, buildCityList };
+module.exports = { createCourt, listMyCourts, listCourtsByLocation, listLocations, getAvailability, buildCityList, buildCityMap, withCanonicalLocation };

@@ -3,7 +3,7 @@
 // =============================================================================
 // Framework-free so they can be tested with `node --test` (no React, no DOM).
 //
-// PR-136 / BR-02: the profile location is only the player's HOME city - the
+// PR-136 / FR-14: the profile location is only the player's HOME city - the
 // default search. Players may search and book in any city, and doing so never
 // changes the profile.
 
@@ -65,5 +65,10 @@ export function createRequestGate() {
     start: () => ++latest,
     isCurrent: (id) => id === latest,
     invalidate: () => { latest += 1; },
+    // The id that is current right now, without starting a request. A booking /
+    // Pasalo action records it when it begins and may refresh the screen only
+    // while it is still current (the view - session, city, court, date - did
+    // not change while the action was in flight).
+    token: () => latest,
   };
 }

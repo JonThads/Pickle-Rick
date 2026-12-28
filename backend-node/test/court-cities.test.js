@@ -1,4 +1,4 @@
-// PR-136 / BR-02 / FR-03 / FR-04 / FR-06: city list, normalized search and the
+// PR-136 / FR-14 / FR-03 / FR-04 / FR-06: city list, normalized search and the
 // hidden roster. Model modules are stubbed through the require cache, so these
 // run without PostgreSQL (the DB-backed normalization is covered by the
 // Postman/Playwright suites against the running stack).
@@ -69,6 +69,39 @@ test('GET /courts?location= trims input and rejects blank or repeated values', a
     }
     assert.equal(state.searched.length, 1, 'rejected requests never reach the database');
 });
+
+test('search results and availability show the picker\'s one spelling of the city', async () => {
+    state.locationRows = [{ location: 'Cebu', court_count: 2 }, { location: 'cEBU', court_count: 1 }];
+    const model = require('../src/models/Court');
+    const original = model.findCourtsByLocation;
+    model.findCourtsByLocation = async () => [
+        { id: 1, location: 'Cebu' }, { id: 2, location: '  cEBU  ' }, { id: 3, location: ' Cebu ' },
+    ];
+    try {
+        const r = await call(controller.listCourtsByLocation, { query: { location: 'cebu' } });
+        assert.deepEqual(r.body.courts.map((c) => c.location), ['Cebu', 'Cebu', 'Cebu']);
+    } finally { model.findCourtsByLocation = original; }
+});
+
+test('non-breaking-space padding is trimmed like the SQL trim set (one city, found by search)', () => {
+    assert.deepEqual(controller.buildCityList([
+        { location: ' Cebu ', court_count: 1 }, { location: 'Cebu', court_count: 1 },
+    ]), ['Cebu']);
+    const { TRIM_CHARS } = jest_free_trim();
+    for (const ch of [' ', ' ', '﻿', '　']) assert.ok(TRIM_CHARS.includes(ch));
+    // every character String.trim() removes is in the SQL set
+    for (let c = 0; c < 0x10000; c++) {
+        const ch = String.fromCharCode(c);
+        if (ch.trim() === '') assert.ok(TRIM_CHARS.includes(ch), `missing U+${c.toString(16)}`);
+    }
+});
+
+// The real model needs a pool; evaluate only its two constant declarations.
+function jest_free_trim() {
+    const src = require('node:fs').readFileSync(modelPath('Court'), 'utf8');
+    const m = src.match(/const TRIM_CODE_POINTS = [\s\S]*?const TRIM_CHARS = [^\n]*;/);
+    return { TRIM_CHARS: new Function(`${m[0]}; return TRIM_CHARS;`)() };
+}
 
 function availabilityFor(userId) {
     state.detailed = [{ id: 'b1', start_hour: 9, status: 'approved', booked_by: 'owner',

@@ -123,7 +123,7 @@ function groupConsecutiveBookings(bookings) {
 
 export default function PlayerDashboard() {
   const { user, token } = useAuth();
-  // PR-136 / BR-02: the profile location is the HOME city - the default
+  // PR-136 / FR-14: the profile location is the HOME city - the default
   // search. Browsing or booking elsewhere never touches the profile.
   const homeCity = normalizeCity(user?.location);
   // Everything below belongs to one login session; a different account (or a
@@ -158,14 +158,26 @@ export default function PlayerDashboard() {
   // `slotsGate` additionally go stale whenever the city / court / date change.
   const gates = useRef(null);
   if (!gates.current) {
-    gates.current = { account: createRequestGate(), locations: createRequestGate(), courts: createRequestGate(), slots: createRequestGate() };
+    gates.current = {
+      account: createRequestGate(),
+      locations: createRequestGate(),
+      courts: createRequestGate(),
+      slots: createRequestGate(),
+      // `lists`: latest "my bookings / Pasalo" reload wins.
+      lists: createRequestGate(),
+      // `view`: the screen a booking / Pasalo action started on (session, city,
+      // court, date). It is invalidated whenever any of them changes, so an
+      // action that completes later cannot refresh a different court's slots.
+      view: createRequestGate(),
+    };
   }
-  const { account: accountGate, locations: locationsGate, courts: courtsGate, slots: slotsGate } = gates.current;
+  const { account: accountGate, locations: locationsGate, courts: courtsGate, slots: slotsGate, lists: listsGate, view: viewGate } = gates.current;
 
   // New session (first load, account switch, login in another tab): drop the
   // previous account's state and ignore anything still in flight for it.
   useEffect(() => {
     const accountId = accountGate.start();
+    viewGate.invalidate();
     setCity(homeCity);
     setCourts([]);
     setCourtsError(null);
@@ -178,8 +190,9 @@ export default function PlayerDashboard() {
     setIncoming([]);
     setOutgoing([]);
     setError(null);
-    loadBookings(accountId);
-    loadJoinRequests(accountId);
+    const listsId = listsGate.start();
+    loadBookings(accountId, listsId);
+    loadJoinRequests(accountId, listsId);
     return () => accountGate.invalidate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey]);
@@ -228,26 +241,31 @@ export default function PlayerDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [city, sessionKey, courtsTry]);
 
-  async function loadBookings(accountId) {
+  // A reply is applied only if the login session is unchanged (accountId) and
+  // no newer reload of the same lists started since (listsId).
+  const listReplyCurrent = (accountId, listsId) =>
+    accountGate.isCurrent(accountId) && listsGate.isCurrent(listsId);
+
+  async function loadBookings(accountId, listsId) {
     try {
       const { bookings } = await api.listMyBookings();
-      if (accountGate.isCurrent(accountId)) setBookings(bookings);
+      if (listReplyCurrent(accountId, listsId)) setBookings(bookings);
     } catch (err) {
-      if (accountGate.isCurrent(accountId)) setError(err.message);
+      if (listReplyCurrent(accountId, listsId)) setError(err.message);
     }
   }
 
-  async function loadJoinRequests(accountId) {
+  async function loadJoinRequests(accountId, listsId) {
     try {
       const [{ joinRequests: inc }, { joinRequests: out }] = await Promise.all([
         api.listIncomingJoinRequests(),
         api.listOutgoingJoinRequests(),
       ]);
-      if (!accountGate.isCurrent(accountId)) return;
+      if (!listReplyCurrent(accountId, listsId)) return;
       setIncoming(inc);
       setOutgoing(out);
     } catch (err) {
-      if (accountGate.isCurrent(accountId)) setError(err.message);
+      if (listReplyCurrent(accountId, listsId)) setError(err.message);
     }
   }
 
@@ -271,6 +289,8 @@ export default function PlayerDashboard() {
   }
 
   useEffect(() => {
+    // Court or date changed: actions started on the previous view are stale.
+    viewGate.invalidate();
     setSlots([]);
     setExpandedHour(null);
     setSlotsLoading(false);
@@ -291,6 +311,7 @@ export default function PlayerDashboard() {
   function handleCityChange(next) {
     const nextCity = normalizeCity(next);
     if (nextCity === city) return;
+    viewGate.invalidate(); // a pending booking / Pasalo action must not refresh the new city
     setCity(nextCity);
     setSelectedCourt(null);
     setSlots([]);
@@ -299,9 +320,21 @@ export default function PlayerDashboard() {
     setBookingDate(todayKey());
   }
 
-  async function refreshAfterAction() {
-    const accountId = accountGate.start(); // this action's own session id
-    await Promise.all([loadSlots(), loadBookings(accountId), loadJoinRequests(accountId)]);
+  // What an action looked like when it started: the login session and the view
+  // (city / court / date). A booking or Pasalo reply may come back after the
+  // player changed either; `ctx` lets it notice and skip what no longer fits.
+  const captureActionContext = () => ({ account: accountGate.token(), view: viewGate.token() });
+
+  async function refreshAfterAction(ctx) {
+    // Another account is signed in now: nothing here belongs to it.
+    if (!accountGate.isCurrent(ctx.account)) return;
+    const listsId = listsGate.start();
+    const tasks = [loadBookings(ctx.account, listsId), loadJoinRequests(ctx.account, listsId)];
+    // Availability only if the same court and date are still on screen. This
+    // closure is from the render the action began in, so without the check it
+    // would reload the OLD court's slots over the newly selected one (PR-136).
+    if (viewGate.isCurrent(ctx.view)) tasks.push(loadSlots());
+    await Promise.all(tasks);
   }
 
   async function handleSlotClick(slot) {
@@ -314,24 +347,27 @@ export default function PlayerDashboard() {
     }
 
     setError(null);
+    const ctx = captureActionContext();
     try {
       if (slot.status === 'approved') {
         await api.requestToJoin(slot.bookingId);
       } else {
         await api.createBooking({ courtId: selectedCourt.id, bookingDate, startHour: slot.startHour });
       }
-      await refreshAfterAction();
+      await refreshAfterAction(ctx);
     } catch (err) {
-      setError(err.message);
+      // A different account must not see the previous account's error.
+      if (accountGate.isCurrent(ctx.account)) setError(err.message);
     }
   }
 
   async function handleRespond(joinRequestId, approve) {
+    const ctx = captureActionContext();
     try {
       await api.respondToJoinRequest(joinRequestId, approve);
-      await refreshAfterAction();
+      await refreshAfterAction(ctx);
     } catch (err) {
-      setError(err.message);
+      if (accountGate.isCurrent(ctx.account)) setError(err.message);
     }
   }
 
@@ -389,6 +425,7 @@ export default function PlayerDashboard() {
           <div key={court.id}>
             <CourtCard
               court={court}
+              locationLabel={matchCityOption(cityOptions, court.location)}
               onBook={() => handleSelectCourt(court)}
               selected={selectedCourt?.id === court.id}
               motif={i % 2 === 0 ? 'pickleball' : 'pickle'}
@@ -404,7 +441,7 @@ export default function PlayerDashboard() {
                   <CourtLinePattern lines="both" />
                   {/* PR-136: say where the booking is before any slot is confirmed. */}
                   <p className="label-tag" style={{ position: 'relative', margin: '0 0 0.75rem' }}>
-                    Booking at {court.name} in {court.location}
+                    Booking at {court.name} in {matchCityOption(cityOptions, court.location)}
                     {homeCity && !sameCity(court.location, homeCity) ? ` (not your home city, ${homeCity})` : ''}
                   </p>
                   <div style={{ position: 'relative', display: 'inline-block', marginBottom: '1rem' }}>
