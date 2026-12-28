@@ -48,8 +48,10 @@ docker compose up --build -V
 - Run locally (sandbox, no network): syntax check of the new test and
   `package.json`. bcrypt is not installed there, so the new test could not run
   locally.
-- Pending: the pull request pipeline (backend `npm test` including the new
-  test, and the Docker image build). Results are not recorded here until they
-  exist.
+- Passed on GitHub for commit `4059628`
+  ([QA run](https://github.com/JonThads/Pickle-Rick/actions/runs/52203639585),
+  [Development run](https://github.com/JonThads/Pickle-Rick/actions/runs/52203632464)): the backend
+  and frontend images built, backend `npm test` passed 84 of 84 including both compatibility tests,
+  and the lint, boot and Postman + Playwright jobs passed.
 - Not done: a build with GitHub downloads blocked was **not simulated**
   (Docker is unavailable here). A passing ordinary CI build does not show that.
