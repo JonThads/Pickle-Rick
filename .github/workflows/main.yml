@@ -2,7 +2,7 @@
 # Main pipeline - full gate before production merge
 # =============================================================================
 # Jira: PR-47. Everything the QA pipeline runs, plus a k6 smoke run against
-# thresholds, a secrets scan over the diff, and a Docker image build check -
+# thresholds, a secrets scan over the full Git history, and a Docker image build check -
 # see docs/workflow/claude-instructions.md §GitHub §Actions and CLAUDE.md §Git
 # ("qa -> main once stable").
 #
@@ -62,7 +62,10 @@ jobs:
     # adds --log-opts=--no-merges --first-parent, which made Main runs 51 and 52
     # report "0 commits scanned". Here the pinned gitleaks binary is run directly
     # with no revision filter other than --all (every ref fetched by the
-    # checkout below, merge commits included).
+    # checkout below) plus --diff-merges=first-parent, because Git prints no
+    # patch for a merge commit by default, so a secret added only while
+    # resolving a merge conflict would never reach the scanner.
+    # Configured, not yet run on GitHub: see the verification record, section 4.
     #
     # No new permissions and no secrets: the job is limited to contents: read
     # (narrower than the workflow default) and does not use GITHUB_TOKEN.
@@ -116,12 +119,39 @@ jobs:
                   exit 1
                 fi
 
-                # --log-opts=--all: every fetched branch and tag, merges included
-                # (no --no-merges, no --first-parent). --redact keeps secret values
-                # out of the log. --exit-code 1: any finding not in .gitleaksignore
-                # fails; scanner errors also exit non-zero and, with pipefail, fail.
+                # Canary: prove, with the verified binary, that a secret introduced
+                # ONLY by resolving a merge conflict is detected with the log options
+                # used below. The value is random and built at run time, so it never
+                # appears in the repository. Exit code 2 means "finding"; 1 is an error.
+                CANARY="$WORK/canary"
+                git init -q -b main "$CANARY"
+                cg() { git -C "$CANARY" -c user.name=canary -c user.email=canary@example.invalid -c commit.gpgsign=false "$@"; }
+                echo base > "$CANARY/f"; cg add f; cg commit -qm base
+                cg checkout -qb side; echo side > "$CANARY/f"; cg commit -qam side
+                cg checkout -q main; echo main > "$CANARY/f"; cg commit -qam main
+                cg merge side >/dev/null 2>&1 || true
+                KEY="$(head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 40)"
+                printf 'api_key = "%s"\n' "$KEY" > "$CANARY/f"
+                cg add f; cg commit -qm "resolve conflict"
+                set +e
+                "$WORK/gitleaks" git --no-banner --redact --exit-code 2 \
+                  --log-opts="--all --diff-merges=first-parent" "$CANARY" > "$WORK/canary.log" 2>&1
+                CANARY_RC=$?
+                set -e
+                if [ "$CANARY_RC" -ne 2 ]; then
+                  echo "::error::Merge-only canary was not detected (exit ${CANARY_RC}); merge commits are not being scanned."
+                  exit 1
+                fi
+                echo "Merge-only canary detected as expected."
+
+                # --log-opts: every fetched branch and tag (--all) with patches for
+                # merge commits (--diff-merges=first-parent; this only selects the
+                # diff shown, it does not restrict which commits are walked). No
+                # --no-merges, no --first-parent. --redact keeps secret values out of
+                # the log. --exit-code 1: any finding not in .gitleaksignore fails;
+                # scanner errors also exit non-zero and, with pipefail, fail.
                 "$WORK/gitleaks" git --no-banner --redact --exit-code 1 \
-                  --log-opts="--all" . 2>&1 | tee "$WORK/scan.log"
+                  --log-opts="--all --diff-merges=first-parent" . 2>&1 | tee "$WORK/scan.log"
 
                 # Guard against the PR-55 root cause: a scan that covered nothing.
                 if grep -Eq '(^|[^0-9])0 commits scanned' "$WORK/scan.log"; then

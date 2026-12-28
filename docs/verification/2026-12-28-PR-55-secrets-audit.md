@@ -39,11 +39,15 @@ Files read: `db/schema.sql` (no `INSERT` statements, so there is no seed data), 
 
 ## 4. Pipeline behaviour still to be confirmed
 
-**Done in this change (static only, not yet run on GitHub):** the `secrets-scan` job in
-`.github/workflows/main.yml` no longer uses `gitleaks/gitleaks-action@v2`. It downloads the gitleaks 8.24.3
-Linux x64 archive, runs `sha256sum -c` before extracting it, then runs `gitleaks git --redact --exit-code 1
---log-opts=--all` over a `fetch-depth: 0` checkout (every fetched branch and tag, merge commits included, no
-`--first-parent` or `--no-merges`). A checksum mismatch, a scanner error, a finding not in `.gitleaksignore`
+**Configured in this change (not yet run on GitHub; nothing below is verified behaviour):** the `secrets-scan` job in
+`.github/workflows/main.yml` no longer uses `gitleaks/gitleaks-action@v2`. It is set to download the gitleaks 8.24.3
+Linux x64 archive, run `sha256sum -c` before extracting it, then run `gitleaks git --redact --exit-code 1
+--log-opts="--all --diff-merges=first-parent"` over a `fetch-depth: 0` checkout (every fetched branch and tag; no
+`--first-parent` walk or `--no-merges`). `--diff-merges=first-parent` is there because Git prints no patch for
+merge commits by default (Argus and QA review finding F-03), so a secret added only in a conflict resolution would
+otherwise never be scanned. Before the real scan, a canary step builds a throwaway repository whose only secret
+(a random value made at run time) appears in a merge-conflict resolution, and fails the job unless the verified
+gitleaks reports it (exit code 2). A checksum mismatch, a scanner error, a finding not in `.gitleaksignore`
 and a "0 commits scanned" report all fail the job. The job is limited to `contents: read` (narrower than the
 workflow default) and uses no secret. Triggers are unchanged: `pull_request`, `push` and `workflow_dispatch`.
 
@@ -55,7 +59,10 @@ the CEO (or Hermes with network access, confirmed by the CEO) replaces it** with
 purpose, so the `qa` to `main` pull request cannot pass.
 
 How the step was exercised (2026-12-28, sandbox, fake scanner and fake download, so this proves the shell
-logic only, not gitleaks itself): placeholder checksum fails; wrong checksum fails; correct checksum runs
+logic only, not gitleaks itself; the review-fix round re-checked with real Git that the default `git log -p`
+shows nothing for a conflict-resolution merge while `--diff-merges=first-parent` shows the added line, and that
+the canary step passes, passes again on repeat, and fails when the merge option is removed, using a fake
+scanner): placeholder checksum fails; wrong checksum fails; correct checksum runs
 the scanner with the expected arguments, and again on a repeat run; scanner exit 1 (finding) and 126
 (error) fail; "0 commits scanned" output fails.
 
