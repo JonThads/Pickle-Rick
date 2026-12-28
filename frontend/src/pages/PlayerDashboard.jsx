@@ -11,7 +11,14 @@ import PickleballWatermark from '../components/PickleballWatermark.jsx';
 import Toast from '../components/Toast.jsx';
 import NotificationsPanel from '../components/NotificationsPanel.jsx';
 import { todayKey } from '../utils/date.js';
-import { canWithdraw, withdrawConfirmation, withdrawLabel } from '../utils/pasaloWithdraw.js';
+import {
+  canWithdraw,
+  isOutcomeUncertain,
+  markOutgoingWithdrawn,
+  stripRosterForBooking,
+  withdrawConfirmation,
+  withdrawLabel,
+} from '../utils/pasaloWithdraw.js';
 import {
   buildCityOptions,
   createRequestGate,
@@ -407,17 +414,21 @@ export default function PlayerDashboard() {
     }
   }
 
-  async function handleRespond(joinRequestId, approve) {
+  async function handleRespond(joinRequestId, approve, requestedAt) {
     const ctx = captureActionContext();
     try {
-      await api.respondToJoinRequest(joinRequestId, approve);
+      // requestedAt binds the decision to the request the owner actually saw.
+      await api.respondToJoinRequest(joinRequestId, approve, requestedAt);
       await refreshAfterAction(ctx);
     } catch (err) {
-      if (accountGate.isCurrent(ctx.account)) setError(err.message);
+      if (accountGate.isCurrent(ctx.account)) {
+        setError(err.message);
+        refreshAfterAction(ctx); // a stale (409) decision: show the current list
+      }
     }
   }
 
-  // PR-138 (FR-14, UC-05-04): withdraw a pending request / leave an approved
+  // PR-138 (FR-15, UC-05-04): withdraw a pending request / leave an approved
   // game. Confirmation first; cancelling it sends nothing. `withdrawing` holds
   // the request ids in flight so a double click cannot submit twice.
   async function handleWithdraw(req) {
@@ -439,17 +450,10 @@ export default function PlayerDashboard() {
         // refuses them to a former member.
         setExpandedHour(null);
         setBookings((list) => list.filter((b) => b.id !== req.booking_id));
-        setSlots((list) => list.map((s) => {
-          if (s.bookingId !== req.booking_id) return s;
-          const playerCount = Math.max(0, (s.playerCount ?? 1) - (req.status === 'approved' ? 1 : 0));
-          // Count only; never offer Join on a full booking (ARG-04).
-          return {
-            startHour: s.startHour,
-            status: playerCount >= MAX_PLAYERS ? 'mine-join-withdrawn' : 'approved',
-            bookingId: s.bookingId,
-            playerCount,
-          };
-        }));
+        setSlots((list) => stripRosterForBooking(list, req.booking_id, req.status === 'approved' ? 1 : 0, MAX_PLAYERS));
+        // QA M1: show "withdrawn" and drop the button now, so a failed reload
+        // cannot leave an actionable request that the server will refuse.
+        setOutgoing((list) => markOutgoingWithdrawn(list, req.id));
       }
       // loadSlots reads the court/date on screen now, so a reload happens even
       // when the player moved to another view while the request was running.
@@ -458,7 +462,18 @@ export default function PlayerDashboard() {
       // e.g. the start time passed, or the owner changed the request first.
       if (accountGate.isCurrent(ctx.account)) {
         setError(err.message);
-        refreshAfterAction(ctx); // show the true state after a rejection
+        if (isOutcomeUncertain(err)) {
+          // ARG-01: the server may have committed the departure although the
+          // reply was lost. Hide names and photos until an availability reply
+          // proves this player is still a member; a failed reload therefore
+          // leaves the safe count-only view, never the old roster.
+          slotsGate.invalidate();
+          setExpandedHour(null);
+          setSlots((list) => stripRosterForBooking(list, req.booking_id, 0, MAX_PLAYERS));
+        }
+        // Show the true state; the slot reload restores the roster only if
+        // membership is confirmed.
+        refreshAfterAction(ctx, { alwaysReloadSlots: true });
       }
     } finally {
       withdrawingRef.current.delete(req.id);
@@ -661,8 +676,8 @@ export default function PlayerDashboard() {
                 {req.court_name} · {dateOnly(req.booking_date)} · {formatHour(req.start_hour)}
               </p>
             </div>
-            <button type="button" onClick={() => handleRespond(req.id, true)}>Approve</button>
-            <button type="button" className="danger" onClick={() => handleRespond(req.id, false)}>Reject</button>
+            <button type="button" onClick={() => handleRespond(req.id, true, req.requested_at)}>Approve</button>
+            <button type="button" className="danger" onClick={() => handleRespond(req.id, false, req.requested_at)}>Reject</button>
           </div>
         ))}
         {incoming.length === 0 && <p style={{ color: 'var(--color-ink-muted)' }}>No pending requests.</p>}

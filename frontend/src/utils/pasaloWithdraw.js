@@ -1,4 +1,4 @@
-// PR-138 (FR-14, UC-05-04): "Pasalo Back Out" - presentation rules for a
+// PR-138 (FR-15, UC-05-04): "Pasalo Back Out" - presentation rules for a
 // player's own outgoing Pasalo requests. Pure functions so they can be tested
 // with `node --test` without a browser.
 //
@@ -35,6 +35,46 @@ export function hasStarted(req, now = new Date()) {
   const startMs = new Date(req.starts_at).getTime();
   if (Number.isNaN(startMs)) return false;
   return now.getTime() >= startMs;
+}
+
+/**
+ * ARG-01: did the withdrawal PATCH end with an answer that proves nothing was
+ * committed? A refusal from the server (4xx) is such an answer. No status at
+ * all (network drop, lost reply) or a 5xx means the server may have committed
+ * the departure, so the outcome is UNCERTAIN and the roster must be hidden.
+ */
+export function isOutcomeUncertain(err) {
+  const status = err?.status;
+  return !(Number.isInteger(status) && status >= 400 && status < 500);
+}
+
+/**
+ * Pure: the outgoing list after a confirmed withdrawal (M1). The row shows
+ * "withdrawn" and loses its button at once, even if the reload then fails.
+ */
+export function markOutgoingWithdrawn(outgoing, requestId) {
+  return outgoing.map((r) =>
+    r.id === requestId ? { ...r, status: 'withdrawn', can_withdraw: false } : r);
+}
+
+/**
+ * Pure: availability slots with the roster of one booking removed - count only,
+ * no owner name/photo, no players. `seatsFreed` is 1 for a confirmed departure
+ * from an approved request, 0 for a pending request or an uncertain outcome
+ * (the reload that follows corrects the count). A full booking is never offered
+ * Join (ARG-04). `maxPlayers` is the booking capacity.
+ */
+export function stripRosterForBooking(slots, bookingId, seatsFreed, maxPlayers) {
+  return slots.map((s) => {
+    if (s.bookingId !== bookingId) return s;
+    const playerCount = Math.max(0, (s.playerCount ?? 1) - seatsFreed);
+    return {
+      startHour: s.startHour,
+      status: playerCount >= maxPlayers ? 'mine-join-withdrawn' : 'approved',
+      bookingId: s.bookingId,
+      playerCount,
+    };
+  });
 }
 
 /**

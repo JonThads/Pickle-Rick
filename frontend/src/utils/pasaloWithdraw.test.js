@@ -1,7 +1,10 @@
 // PR-138: run with `node --test frontend/src/utils/pasaloWithdraw.test.js`
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canWithdraw, hasStarted, withdrawConfirmation, withdrawLabel } from './pasaloWithdraw.js';
+import {
+  canWithdraw, hasStarted, isOutcomeUncertain, markOutgoingWithdrawn, stripRosterForBooking,
+  withdrawConfirmation, withdrawLabel,
+} from './pasaloWithdraw.js';
 
 // The server sends `starts_at` (absolute instant) and `booking_status`.
 // 2026-12-30 10:00 in Manila (UTC+8) is 02:00 UTC.
@@ -65,4 +68,45 @@ test('repeated calls give the same answer; confirmation names the court and date
   assert.equal(canWithdraw(r, now), canWithdraw(r, now));
   assert.match(withdrawConfirmation('approved', r), /Leave the game at Court A on 2026-12-30/);
   assert.match(withdrawConfirmation('pending', r), /Withdraw your request/);
+});
+
+// --- Review fixes: ARG-01 (privacy after a lost reply) and QA M1 (stale row) ---
+
+test('ARG-01: only a 4xx answer proves nothing was committed', () => {
+  assert.equal(isOutcomeUncertain(Object.assign(new Error('x'), { status: 409 })), false);
+  assert.equal(isOutcomeUncertain(Object.assign(new Error('x'), { status: 403 })), false);
+  assert.equal(isOutcomeUncertain(Object.assign(new Error('x'), { status: 500 })), true);
+  assert.equal(isOutcomeUncertain(new TypeError('Failed to fetch')), true); // lost reply
+  assert.equal(isOutcomeUncertain(undefined), true);
+});
+
+const rosterSlot = {
+  startHour: 10, status: 'mine-approved', bookingId: 'b1', playerCount: 5,
+  ownerName: 'Owner', ownerPhotoUrl: '/o.png', players: [{ full_name: 'P' }],
+};
+
+test('ARG-01: committed withdrawal + lost reply + failed reload leaves a count-only slot', () => {
+  // The handler strips the roster for an uncertain outcome; the reload that
+  // would restore it then fails, so this is what stays on screen.
+  const [s, other] = stripRosterForBooking([rosterSlot, { startHour: 11, bookingId: 'b2', players: [1] }], 'b1', 0, 8);
+  assert.deepEqual(Object.keys(s).sort(), ['bookingId', 'playerCount', 'startHour', 'status']);
+  assert.equal(s.playerCount, 5);
+  assert.deepEqual(other.players, [1]); // other bookings untouched
+});
+
+test('confirmed departure frees one seat; a full booking is not offered Join', () => {
+  assert.equal(stripRosterForBooking([rosterSlot], 'b1', 1, 8)[0].playerCount, 4);
+  const full = stripRosterForBooking([{ ...rosterSlot, playerCount: 8 }], 'b1', 0, 8)[0];
+  assert.equal(full.status, 'mine-join-withdrawn');
+  assert.equal(stripRosterForBooking([{ ...rosterSlot, playerCount: 0 }], 'b1', 1, 8)[0].playerCount, 0);
+});
+
+test('M1: a confirmed withdrawal shows withdrawn with no button, even if the reload fails', () => {
+  const list = [req('approved', { id: 'r1', can_withdraw: true }), req('pending', { id: 'r2' })];
+  const next = markOutgoingWithdrawn(list, 'r1');
+  assert.equal(next[0].status, 'withdrawn');
+  assert.equal(canWithdraw(next[0], at('2026-12-30T01:00:00Z')), false);
+  assert.equal(next[1].status, 'pending');
+  assert.equal(list[0].status, 'approved'); // input not mutated
+  assert.deepEqual(markOutgoingWithdrawn(next, 'r1'), next); // repeat is harmless
 });

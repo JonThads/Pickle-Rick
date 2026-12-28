@@ -7,6 +7,10 @@ const Booking = require('../models/Booking');
 const Court = require('../models/Court');
 const { loadOwnedCourtOr403 } = require('../utils/courtOwnership');
 
+// PR-138 (ARG-03): reject a malformed id with 400 before any lock or query, so
+// PostgreSQL never raises "invalid input syntax for type uuid" (a 500 + log noise).
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * POST /api/bookings  (any logged-in player)
  * FR-03/FR-04: the court's `approval_type` decides whether the new booking
@@ -217,6 +221,9 @@ async function cancelBooking(req, res, next) {
 async function requestToJoin(req, res, next) {
     try {
         const { id } = req.params;
+        if (!UUID_PATTERN.test(id)) {
+            return res.status(400).json({ error: 'Invalid booking id' });
+        }
         const booking = await Booking.findBookingById(id);
         if (!booking) {
             return res.status(404).json({ error: 'Booking not found' });
@@ -278,6 +285,24 @@ async function respondToJoinRequest(req, res, next) {
     try {
         const { joinRequestId } = req.params;
         const { approve } = req.body;
+        if (!UUID_PATTERN.test(joinRequestId)) {
+            return res.status(400).json({ error: 'Invalid join request id' });
+        }
+
+        // PR-138 (ARG-02): a request row is reused by re-requesting, so the row
+        // id alone cannot tell an old request from its replacement. The owner's
+        // client echoes the `requested_at` it was shown; if the row has since
+        // been withdrawn and re-asked, the value differs and the decision is
+        // refused with 409 instead of landing on the new request. Compared at
+        // millisecond precision (what JSON/JS Dates carry; PostgreSQL keeps
+        // microseconds). Optional for older clients; the dashboard should send it.
+        let expectedRequestedAt = null;
+        if (req.body.requestedAt !== undefined && req.body.requestedAt !== null) {
+            expectedRequestedAt = new Date(req.body.requestedAt);
+            if (typeof req.body.requestedAt !== 'string' || Number.isNaN(expectedRequestedAt.getTime())) {
+                return res.status(400).json({ error: 'requestedAt must be an ISO timestamp' });
+            }
+        }
 
         // PR-123 / FR-08 / NFR-01: all decisions use the same booking lock
         // and connection, including rejections racing an approval. The owner
@@ -291,6 +316,11 @@ async function respondToJoinRequest(req, res, next) {
             }
             if (joinRequest.status !== 'pending') {
                 return { status: 409, body: { error: 'This join request is no longer pending' } };
+            }
+            // Checked under the locks, so it sees a re-request that just committed.
+            if (expectedRequestedAt
+                && Math.floor(new Date(joinRequest.requested_at).getTime()) !== expectedRequestedAt.getTime()) {
+                return { status: 409, body: { error: 'This join request has changed since you loaded it. Refresh and try again' } };
             }
 
             if (approve) {
@@ -325,6 +355,9 @@ async function respondToJoinRequest(req, res, next) {
 async function withdrawJoinRequest(req, res, next) {
     try {
         const { joinRequestId } = req.params;
+        if (!UUID_PATTERN.test(joinRequestId)) {
+            return res.status(400).json({ error: 'Invalid join request id' });
+        }
         const outcome = await Booking.withLockedJoinRequest(joinRequestId, async ({ client, booking, joinRequest }) => {
             if (!booking || !joinRequest) {
                 return { status: 404, body: { error: 'Join request not found' } };

@@ -98,8 +98,28 @@ test('approved departure frees one seat and shows only the count; re-request kee
     assert.equal((await api(`/bookings/${booking.id}/join`, p1, 'POST')).status, 409, 'duplicate re-request');
     assert.equal((await decide(request)).status, 200);
     assert.deepEqual((await row(request.id)).withdrawn_at, first, 'timestamp survives re-request and approval');
+    // QA L2: push the stored timestamp into the past so only a real replacement can be greater.
+    await pool.query("UPDATE booking_players SET withdrawn_at = '2000-01-01T00:00:00Z' WHERE id = $1", [request.id]);
     assert.equal((await withdraw(request)).status, 200);
-    assert.ok((await row(request.id)).withdrawn_at >= first, 'next withdrawal replaces it');
+    assert.ok((await row(request.id)).withdrawn_at > new Date('2000-01-01T00:00:00Z'), 'next withdrawal replaces it');
+});
+
+test('ARG-02: a delayed decision on the old request cannot hit the re-request', async () => {
+    const { booking, request } = await fixture();
+    const shown = (await row(request.id)).requested_at.toISOString(); // the generation the owner loaded
+    assert.equal((await withdraw(request)).status, 200);
+    assert.equal((await api(`/bookings/${booking.id}/join`, p1, 'POST')).status, 201);
+    const stale = await api(`/bookings/join-requests/${request.id}`, owner, 'PATCH', { approve: false, requestedAt: shown });
+    assert.equal(stale.status, 409);
+    assert.equal((await row(request.id)).status, 'pending', 'new request untouched');
+    const fresh = (await row(request.id)).requested_at.toISOString();
+    assert.equal((await api(`/bookings/join-requests/${request.id}`, owner, 'PATCH', { approve: true, requestedAt: fresh })).status, 200);
+});
+
+test('ARG-03: malformed ids are 400 and never reach PostgreSQL', async () => {
+    assert.equal((await api('/bookings/join-requests/not-a-uuid/withdraw', p1, 'PATCH')).status, 400);
+    assert.equal((await api('/bookings/join-requests/not-a-uuid', owner, 'PATCH', { approve: true })).status, 400);
+    assert.equal((await api('/bookings/not-a-uuid/join', p1, 'POST')).status, 400);
 });
 
 test('disapproved cannot withdraw or ask again; started booking rejects withdrawal without mutation', async () => {

@@ -281,3 +281,87 @@ test('BACK-05-001: only the requester can withdraw, and a disapproved request of
     await expect(card.getByRole('button')).toHaveCount(0);
     expect((await call(request, `/bookings/join-requests/${joinId}/withdraw`, f.member, 'PATCH')).status()).toBe(409);
 });
+
+// ---- Review-round regressions (QA M1, Argus ARG-01 and ARG-02) ----
+//   BACK-06-001  AC-10 a failed list reload after a withdrawal leaves no actionable request (QA M1)
+//   BACK-07-001  AC-07 a lost reply plus a failed reload never leaves names on screen (ARG-01)
+//   BACK-08-001  AC-11 a stale owner decision on a re-requested row is refused (ARG-02)
+
+test('BACK-06-001: after a confirmed withdrawal the request reads withdrawn with no button, even if the list reload fails (QA M1)', async ({ page, request }) => {
+    const f = await arrange(request);
+    const joinId = await join(request, f, f.member);
+    await approve(request, f, joinId);
+
+    await logIn(page, f.member);
+    const card = myRequests(page).locator('.card').first();
+    await expect(card.getByRole('button', { name: 'Leave game' })).toBeVisible();
+
+    // From now on both request lists fail to load, as on a flaky connection.
+    await page.route('**/join-requests/outgoing', route => route.abort());
+    await page.route('**/join-requests/incoming', route => route.abort());
+
+    page.on('dialog', dialog => dialog.accept());
+    const patched = page.waitForResponse(r => r.url().endsWith(`/join-requests/${joinId}/withdraw`));
+    await card.getByRole('button', { name: 'Leave game' }).click();
+    expect((await patched).status()).toBe(200);
+
+    // The success is applied locally: no stale, actionable request remains.
+    await expect(card.locator('.label-tag')).toHaveText('withdrawn');
+    await expect(card.getByRole('button')).toHaveCount(0);
+    expect((await outgoing(request, f.member)).find(r => r.id === joinId)?.status).toBe('withdrawn');
+});
+
+test('BACK-07-001: a committed departure whose reply is lost, with a failed reload, never leaves names on screen (ARG-01)', async ({ page, request }) => {
+    const f = await arrange(request);
+    const joinId = await join(request, f, f.member);
+    await approve(request, f, joinId);
+
+    await logIn(page, f.member);
+    // The member opens the booking and sees the owner's name in the roster.
+    await openBookingDay(page);
+    await page.locator('.slot-grid').getByRole('button', { name: /^10AM/ }).click();
+    const roster = page.locator('.accordion-body');
+    await expect(roster.getByText(f.owner.fullName)).toBeVisible();
+
+    // The server commits the withdrawal, but the browser never gets the reply,
+    // and every reload afterwards fails too.
+    await page.route(`**/join-requests/${joinId}/withdraw`, async route => {
+        await route.fetch();
+        await route.abort('connectionreset');
+    });
+    await page.route('**/join-requests/outgoing', route => route.abort());
+    await page.route('**/join-requests/incoming', route => route.abort());
+    await page.route('**/availability**', route => route.abort());
+
+    page.on('dialog', dialog => dialog.accept());
+    await myRequests(page).locator('.card').first().getByRole('button', { name: 'Leave game' }).click();
+
+    // Uncertain outcome: the roster is gone and stays gone while nothing proves membership.
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByText(f.owner.fullName)).toHaveCount(0);
+    await expect(page.locator('.accordion-body .avatar')).toHaveCount(0);
+    // The server did commit it.
+    expect((await outgoing(request, f.member)).find(r => r.id === joinId)?.status).toBe('withdrawn');
+});
+
+test('BACK-08-001: an owner decision made on an older view of a re-requested row is refused with 409 (ARG-02)', async ({ request }) => {
+    const f = await arrange(request);
+    const joinId = await join(request, f, f.member);
+    const seen = (await incoming(request, f.owner)).find(r => r.id === joinId) as { id: string; requested_at: string } | undefined;
+    expect(seen?.requested_at, 'the owner list carries requested_at').toBeTruthy();
+
+    // The player backs out and asks again: same row, new request.
+    expect((await call(request, `/bookings/join-requests/${joinId}/withdraw`, f.member, 'PATCH')).status()).toBe(200);
+    expect((await call(request, `/bookings/${f.bookingId}/join`, f.member, 'POST')).status()).toBe(201);
+
+    // The delayed decision from the old view (a rejection) must not touch the new request.
+    const stale = await call(request, `/bookings/join-requests/${joinId}`, f.owner, 'PATCH', { approve: false, requestedAt: seen!.requested_at });
+    expect(stale.status()).toBe(409);
+    expect((await outgoing(request, f.member)).find(r => r.id === joinId)?.status).toBe('pending');
+
+    // A malformed value is a 400; a decision on the current view works.
+    const current = (await incoming(request, f.owner)).find(r => r.id === joinId) as { requested_at: string };
+    expect((await call(request, `/bookings/join-requests/${joinId}`, f.owner, 'PATCH', { approve: true, requestedAt: 'not-a-date' })).status()).toBe(400);
+    expect((await call(request, `/bookings/join-requests/${joinId}`, f.owner, 'PATCH', { approve: true, requestedAt: current.requested_at })).status()).toBe(200);
+    expect((await outgoing(request, f.member)).find(r => r.id === joinId)?.status).toBe('approved');
+});

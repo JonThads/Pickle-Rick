@@ -32,7 +32,11 @@ async function request(path, { method = 'GET', body, auth = true, token: explici
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {
-    throw new Error(data.error || `Request failed with status ${res.status}`);
+    const err = new Error(data.error || `Request failed with status ${res.status}`);
+    // The HTTP status lets callers tell "the server answered and refused" from
+    // "no answer at all" (a network error has no status; PR-138 ARG-01).
+    err.status = res.status;
+    throw err;
   }
 
   return data;
@@ -92,8 +96,14 @@ export const api = {
   cancelBooking: (bookingId) => request(`/api/bookings/${bookingId}/cancel`, { method: 'PATCH' }),
 
   requestToJoin: (bookingId) => request(`/api/bookings/${bookingId}/join`, { method: 'POST' }),
-  respondToJoinRequest: (joinRequestId, approve) =>
-    request(`/api/bookings/join-requests/${joinRequestId}`, { method: 'PATCH', body: { approve } }),
+  // PR-138 ARG-02: `requestedAt` is the requested_at the owner was shown. The
+  // server answers 409 if the row was withdrawn and re-requested since, so a
+  // stale decision cannot hit the newer request.
+  respondToJoinRequest: (joinRequestId, approve, requestedAt) =>
+    request(`/api/bookings/join-requests/${joinRequestId}`, {
+      method: 'PATCH',
+      body: requestedAt ? { approve, requestedAt } : { approve },
+    }),
   // PR-138: requester backs out of a pending request or leaves an approved game.
   withdrawJoinRequest: (joinRequestId) =>
     request(`/api/bookings/join-requests/${joinRequestId}/withdraw`, { method: 'PATCH' }),
