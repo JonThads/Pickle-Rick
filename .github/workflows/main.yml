@@ -68,10 +68,19 @@ jobs:
     # without reporting every merged line a second time.
     # See the verification record, section 4.
     #
+    # Two further guards keep the single-fingerprint policy honest:
+    # --ignore-gitleaks-allow stops an inline "gitleaks:allow" comment from
+    # hiding a finding (only .gitleaksignore may), and the job fails if any
+    # merge with 3+ parents exists, because remerge only covers two-parent
+    # merges and an octopus merge could hide a secret.
+    #
     # No new permissions and no secrets: the job is limited to contents: read
-    # (narrower than the workflow default) and does not use GITHUB_TOKEN.
+    # (narrower than the workflow default). Checkout uses the implicit,
+    # read-only GITHUB_TOKEN to fetch, and persist-credentials: false removes
+    # it from the git config so no later step can reuse it.
     secrets-scan:
-        name: Secrets scan (full history)
+        # The name is required by main's branch protection; do not rename it.
+        name: Secrets scan diff
         runs-on: ubuntu-latest
         permissions:
             contents: read
@@ -80,6 +89,7 @@ jobs:
               with:
                 # 0 = all branches, all tags, full history.
                 fetch-depth: 0
+                persist-credentials: false
 
             - name: Gitleaks (pinned, checksum-verified, full history)
               env:
@@ -131,7 +141,7 @@ jobs:
                 printf 'api_key = "%s"\n' "$KEY" > "$CANARY/f"
                 cg add f; cg commit -qm "resolve conflict"
                 set +e
-                "$WORK/gitleaks" git --no-banner --redact --exit-code 2 \
+                "$WORK/gitleaks" git --no-banner --redact --exit-code 2 --ignore-gitleaks-allow \
                   --log-opts="--all --diff-merges=remerge" "$CANARY" > "$WORK/canary.log" 2>&1
                 CANARY_RC=$?
                 set -e
@@ -141,13 +151,55 @@ jobs:
                 fi
                 echo "Merge-only canary detected as expected."
 
+                # Canary: a key carrying an inline "gitleaks:allow" comment must
+                # still be reported, proving --ignore-gitleaks-allow is in effect.
+                ALLOW="$WORK/allow-canary"
+                git init -q -b main "$ALLOW"
+                printf 'api_key = "%s" # gitleaks:allow\n' "$KEY" > "$ALLOW/f"
+                git -C "$ALLOW" add f
+                git -C "$ALLOW" -c user.name=canary -c user.email=canary@example.invalid -c commit.gpgsign=false commit -qm allow
+                set +e
+                "$WORK/gitleaks" git --no-banner --redact --exit-code 2 --ignore-gitleaks-allow \
+                  --log-opts="--all" "$ALLOW" > "$WORK/allow-canary.log" 2>&1
+                ALLOW_RC=$?
+                set -e
+                if [ "$ALLOW_RC" -ne 2 ]; then
+                  echo "::error::Inline gitleaks:allow was honoured (exit ${ALLOW_RC}); it must not hide findings."
+                  exit 1
+                fi
+                echo "Inline-allow canary detected as expected."
+
+                # Merges with 3+ parents (octopus) are not covered by
+                # --diff-merges=remerge, so fail closed if one exists. The check
+                # is proven first on a throwaway octopus merge, then run for real.
+                octopus_merges() { git -C "$1" rev-list --all --min-parents=3; }
+                OCTO="$WORK/octopus-canary"
+                git init -q -b main "$OCTO"
+                og() { git -C "$OCTO" -c user.name=canary -c user.email=canary@example.invalid -c commit.gpgsign=false "$@"; }
+                echo base > "$OCTO/f"; og add f; og commit -qm base
+                for b in one two; do og checkout -qb "$b" main; echo "$b" > "$OCTO/$b"; og add "$b"; og commit -qm "$b"; done
+                og checkout -q main
+                og merge -q --no-ff --no-edit one two >/dev/null 2>&1
+                if [ -z "$(octopus_merges "$OCTO")" ]; then
+                  echo "::error::Octopus-merge check did not detect a 3-parent merge."
+                  exit 1
+                fi
+                echo "Octopus-merge check detected the throwaway merge as expected."
+
+                OCTOPUS="$(octopus_merges .)"
+                if [ -n "$OCTOPUS" ]; then
+                  echo "::error::Merge commit(s) with 3+ parents are not fully scanned; failing closed:"
+                  echo "$OCTOPUS"
+                  exit 1
+                fi
+
                 # --log-opts: every fetched branch and tag (--all) with patches for
                 # merge commits (--diff-merges=remerge; this only selects the
                 # diff shown, it does not restrict which commits are walked). No
                 # --no-merges, no --first-parent. --redact keeps secret values out of
                 # the log. --exit-code 1: any finding not in .gitleaksignore fails;
                 # scanner errors also exit non-zero and, with pipefail, fail.
-                "$WORK/gitleaks" git --no-banner --redact --exit-code 1 \
+                "$WORK/gitleaks" git --no-banner --redact --exit-code 1 --ignore-gitleaks-allow \
                   --log-opts="--all --diff-merges=remerge" . 2>&1 | tee "$WORK/scan.log"
 
                 # Guard against the PR-55 root cause: a scan that covered nothing.

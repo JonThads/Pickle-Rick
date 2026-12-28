@@ -51,6 +51,21 @@ gitleaks reports it (exit code 2). A checksum mismatch, a scanner error, a findi
 and a "0 commits scanned" report all fail the job. The job is limited to `contents: read` (narrower than the
 workflow default) and uses no secret. Triggers are unchanged: `pull_request`, `push` and `workflow_dispatch`.
 
+**Added after the second review (2026-12-28):** the job keeps its name `Secrets scan diff`, because `main`'s
+branch protection requires that check (checked 2026-12-28); renaming it would block merges. Three further
+changes close review findings: (1) both scans pass `--ignore-gitleaks-allow`, so an inline `gitleaks:allow`
+comment cannot hide a finding and `.gitleaksignore` stays the only exception; a second canary (a random fake key
+with that comment) must still be reported or the job fails. (2) `--diff-merges=remerge` covers only two-parent
+merges, so the job fails if `git rev-list --all --min-parents=3` lists any merge with three or more parents
+(octopus merges), until complete coverage exists; a throwaway octopus merge proves the check works before the real
+check runs. This repository has none today (checked in a scratch repository with the same command; the real history
+could not be listed in the sandbox, because the worktree's Git directory was not reachable there). (3) Checkout sets
+`persist-credentials: false`, so the read-only `GITHUB_TOKEN` it uses to fetch is not left in the Git config.
+Checked here: the workflow parses as YAML, the extracted script passes `bash -n`, the job name and
+`contents: read` permission are as stated, and the octopus check found a throwaway 3-parent merge on two repeated
+runs. Not run: gitleaks itself (not installed in the sandbox, no network), so the two new gitleaks canaries and
+the `--ignore-gitleaks-allow` flag are untested here and first run on GitHub.
+
 `--diff-merges=remerge` shows only what differs from Git's automatic merge, so merge commits do not repeat
 lines already scanned in their source commits. `first-parent` diffs would have reported the known test
 password again under each merge commit (QA finding F-05).
