@@ -50,20 +50,20 @@ async function register(request: APIRequestContext, role: 'admin' | 'player', lo
 function bookingDay() {
     const d = new Date();
     d.setDate(d.getDate() + DAYS_AHEAD);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, 0)}-${String(d.getDate()).padStart(2, 0)}`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 // Open the court card, then choose the booking day in the calendar popover
 // (stepping to the next month when the day falls in it).
 async function openBookingDay(page: Page) {
-    await page.locator(.motif-card).getByRole(button, { name: Book, exact: true }).click();
+    await page.locator('.motif-card').getByRole('button', { name: 'Book', exact: true }).click();
     const day = bookingDay();
-    await page.getByRole(button, { name: /^\d{4}-\d{2}-\d{2}$/ }).click();
-    const dialog = page.getByRole(dialog, { name: Choose a date });
-    const [, month, dd] = day.split(-).map(Number);
-    if (month !== new Date().getMonth() + 1) await dialog.getByRole(button, { name: › }).click();
-    const availability = page.waitForResponse(r => r.url().includes(/availability) && r.url().includes(`date=${day}`));
-    await dialog.getByRole(button, { name: String(dd), exact: true }).click();
+    await page.getByRole('button', { name: /^\d{4}-\d{2}-\d{2}$/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Choose a date' });
+    const [, month, dd] = day.split('-').map(Number);
+    if (month !== new Date().getMonth() + 1) await dialog.getByRole('button', { name: '›' }).click();
+    const availability = page.waitForResponse(r => r.url().includes('/availability') && r.url().includes(`date=${day}`));
+    await dialog.getByRole('button', { name: String(dd), exact: true }).click();
     return availability;
 }
 
@@ -170,7 +170,7 @@ test('BACK-01-001: a pending request can be cancelled out of, then withdrawn, an
     expect((await incoming(request, f.owner)).map(r => r.id)).not.toContain(joinId);
 
     // AC-09/AC-10: Join (Pasalo) is offered again and reuses the same request row.
-    await page.locator('.motif-card').getByRole('button', { name: 'Book', exact: true }).click();
+    await openBookingDay(page);
     const rejoin = page.waitForResponse(r => r.url() === `${apiBase}/bookings/${f.bookingId}/join` && r.request().method() === 'POST');
     await page.locator('.slot-grid').getByRole('button', { name: /^10AM\s+Join \(Pasalo\)\s*1\/8$/ }).click();
     expect((await rejoin).status()).toBe(201);
@@ -199,9 +199,7 @@ test('BACK-02-001: leaving an approved game frees one seat, promotes nobody and 
     expect((await outgoing(request, f.other)).find(r => r.id === waitingJoin)?.status).toBe('pending');
 
     // AC-07: the former member now gets the head count only, never names or photos.
-    const availability = page.waitForResponse(r => r.url().includes(`/courts/${f.court.id}/availability`));
-    await page.locator('.motif-card').getByRole('button', { name: 'Book', exact: true }).click();
-    const slot = (await (await availability).json()).slots[START_HOUR];
+    const slot = (await (await openBookingDay(page)).json()).slots[START_HOUR];
     expect(slot.playerCount).toBe(1);
     expect(slot).not.toHaveProperty('players');
     expect(slot).not.toHaveProperty('ownerName');
