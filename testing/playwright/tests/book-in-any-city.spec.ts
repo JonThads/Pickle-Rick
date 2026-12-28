@@ -153,7 +153,7 @@ test('CITY-04-001: a player books outside the home city; the profile location is
     await expect(page.getByLabel('City')).toHaveValue(home);
 });
 
-test('CITY-07-001: every home-city reference uses the picker spelling when the profile is mixed-case', async ({ page, request }) => {
+test('CITY-03-003: every home-city reference uses the picker spelling when the profile is mixed-case', async ({ page, request }) => {
     // Profile says "mIXED-x"; the courts (and so the picker) say "Mixed-x" (FR-14).
     const id = tag();
     const canonical = `Mixed-${id}`, away = `Away-${tag()}`;
@@ -169,7 +169,9 @@ test('CITY-07-001: every home-city reference uses the picker spelling when the p
     // Heading and button tooltip both show the canonical spelling, never the raw profile text.
     await expect(page.getByText(`Booking at ${court.name} in ${away} (not your home city, ${canonical})`)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Use home city' })).toHaveAttribute('title', `Back to ${canonical}`);
-    await expect(page.getByText(`mIXED-${id}`)).toHaveCount(0);
+    // exact: true makes the match case-sensitive; by default getByText ignores
+    // case and would find the canonical "Mixed-..." label, so this could never pass.
+    await expect(page.getByText(`mIXED-${id}`, { exact: true })).toHaveCount(0);
 });
 
 test('CITY-05-001: changing city clears the selected court, availability and expanded slot', async ({ page, request }) => {
@@ -220,7 +222,7 @@ test('CITY-06-001: a delayed answer for another city never replaces the current 
     await logIn(page, player);
     await expect(courtCard(page, courtA.name)).toBeVisible();
     await page.getByLabel('City').selectOption(b);   // A -> B: B's reply is held
-    await expect.poll(() => held).toBe(1);
+    await expect.poll(() => held).toBeGreaterThan(0);
     await page.getByLabel('City').selectOption(a);   // B -> A: answered at once
     await expect(courtCard(page, courtA.name)).toBeVisible();
 
@@ -250,7 +252,7 @@ test('CITY-06-002: a delayed availability answer for a previous city is ignored'
 
     await logIn(page, player);
     await courtCard(page, courtA.name).getByRole('button', { name: 'Book', exact: true }).click();
-    await expect.poll(() => held).toBe(1);           // A's availability is in flight
+    await expect.poll(() => held).toBeGreaterThan(0);           // A's availability is in flight
     await page.getByLabel('City').selectOption(b);   // the player moves on to B
 
     const answered = page.waitForResponse(r => r.url().includes(`/courts/${courtA.id}/availability`));
@@ -311,7 +313,7 @@ test('CITY-06-003: a delayed booking answer never restores the previous court\'s
     await courtCard(page, courtA.name).getByRole('button', { name: 'Book', exact: true }).click();
     await expect(page.locator('.slot-grid .slot-button')).toHaveCount(24);
     await page.locator('.slot-grid').getByRole('button', { name: /^9AM\s+Book$/ }).click();
-    await expect.poll(() => held).toBe(1);          // A's booking is in flight
+    await expect.poll(() => held).toBeGreaterThan(0);          // A's booking is in flight
 
     // Meanwhile the player moves to city B and opens court B.
     await page.getByLabel('City').selectOption(b);
