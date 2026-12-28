@@ -539,6 +539,7 @@ select {
 .slot-button.mine-pending,
 .slot-button.mine-join-pending,
 .slot-button.mine-join-disapproved,
+.slot-button.mine-join-withdrawn, /* PR-138: same muted "already acted" look */
 .slot-button.mine-approved {
   background: var(--color-court-green);
   color: #ffffff;

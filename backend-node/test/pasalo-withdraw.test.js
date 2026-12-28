@@ -150,13 +150,111 @@ test('two simultaneous withdrawals: exactly one succeeds; approval racing withdr
 const schemaPath = process.env.SCHEMA_SQL_PATH || path.join(__dirname, '../../db/schema.sql');
 const schemaSkip = fs.existsSync(schemaPath) ? false : `schema file not found at ${schemaPath}`;
 
-test('schema upgrade is repeatable and keeps data and uniqueness', { skip: schemaSkip }, async () => {
-    const { request } = await fixture();
+test('schema upgrade: populated legacy table keeps rows, exact unique pair, unrelated checks (ARG-05/07)', { skip: schemaSkip }, async () => {
+    // Work in a throwaway schema so the dev data is never touched. search_path
+    // holds ONLY that schema, so schema.sql builds every table inside it.
     const sql = fs.readFileSync(schemaPath, 'utf8');
-    for (let i = 0; i < 2; i++) await pool.query(sql);
-    assert.equal((await row(request.id)).status, 'pending');
-    const unique = await pool.query(
-        `SELECT 1 FROM pg_constraint WHERE conrelid = 'booking_players'::regclass AND contype = 'u'`
-    );
-    assert.ok(unique.rowCount >= 1);
+    const scratch = `pr138_upgrade_${randomUUID().replace(/-/g, '')}`;
+    const c = await pool.connect();
+    try {
+        await c.query(`CREATE SCHEMA ${scratch}`);
+        await c.query(`SET search_path TO ${scratch}`);
+        await c.query(sql); // fresh install
+        // Rewind booking_players to its pre-PR-138 shape and add an unrelated
+        // CHECK that mentions both status and withdrawn (must survive).
+        await c.query('ALTER TABLE booking_players DROP COLUMN withdrawn_at');
+        await c.query('ALTER TABLE booking_players DROP CONSTRAINT booking_players_status_check');
+        await c.query(`ALTER TABLE booking_players ADD CONSTRAINT legacy_status_check
+                       CHECK (status IN ('pending', 'approved', 'disapproved'))`);
+        await c.query(`ALTER TABLE booking_players ADD CONSTRAINT keep_me
+                       CHECK (status <> 'withdrawn' OR requested_at IS NOT NULL)`);
+        const u = (await c.query(
+            `INSERT INTO users (full_name, email, password_hash, role)
+             VALUES ('a','a@x.test','h','admin'),('b','b@x.test','h','player') RETURNING id`)).rows;
+        const ct = (await c.query(
+            `INSERT INTO courts (admin_id, name, address, location, hourly_rate_php)
+             VALUES ($1,'c','a','l',1) RETURNING id`, [u[0].id])).rows[0];
+        const bk = (await c.query(
+            `INSERT INTO bookings (court_id, booked_by, booking_date, start_hour, status)
+             VALUES ($1,$2,'2099-01-01',9,'approved') RETURNING id`, [ct.id, u[0].id])).rows[0];
+        const bp = (await c.query(
+            `INSERT INTO booking_players (booking_id, player_id, status)
+             VALUES ($1,$2,'disapproved') RETURNING id`, [bk.id, u[1].id])).rows[0];
+
+        for (let i = 0; i < 3; i++) await c.query(sql); // upgrade, then repeat
+
+        const kept = (await c.query('SELECT status, withdrawn_at FROM booking_players WHERE id = $1', [bp.id])).rows[0];
+        assert.equal(kept.status, 'disapproved');
+        assert.equal(kept.withdrawn_at, null);
+        // Exactly one unique constraint, on exactly (booking_id, player_id).
+        const uniq = await c.query(
+            `SELECT array_agg(a.attname ORDER BY a.attname) AS cols
+             FROM pg_constraint k JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY(k.conkey)
+             WHERE k.conrelid = 'booking_players'::regclass AND k.contype = 'u' GROUP BY k.oid`);
+        assert.deepEqual(uniq.rows.map(r => r.cols), [['booking_id', 'player_id']]);
+        await assert.rejects(
+            c.query('INSERT INTO booking_players (booking_id, player_id) VALUES ($1,$2)', [bk.id, u[1].id]), /unique/i);
+        // 'withdrawn' is now allowed, junk still is not, the unrelated CHECK is kept.
+        await c.query(`UPDATE booking_players SET status = 'withdrawn', withdrawn_at = NOW() WHERE id = $1`, [bp.id]);
+        await assert.rejects(c.query(`UPDATE booking_players SET status = 'bogus' WHERE id = $1`, [bp.id]), /check/i);
+        const names = (await c.query(
+            `SELECT conname FROM pg_constraint WHERE conrelid = 'booking_players'::regclass AND contype = 'c'`)).rows.map(r => r.conname);
+        assert.ok(names.includes('keep_me'));
+        assert.ok(!names.includes('legacy_status_check'));
+    } finally {
+        await c.query('RESET search_path').catch(() => {});
+        await c.query(`DROP SCHEMA IF EXISTS ${scratch} CASCADE`).catch(() => {});
+        c.release();
+    }
+});
+
+test('ARG-01..04/06: owner self-join, cancelled flags, outgoing fields, ineligible re-request, owner list', async () => {
+    // Owner cannot ask to join their own booking (409), repeatedly; nothing stored.
+    const { booking, request } = await fixture();
+    const ownerId = owner.user.id;
+    for (let i = 0; i < 2; i++) assert.equal((await api(`/bookings/${booking.id}/join`, owner, 'POST')).status, 409);
+    assert.equal((await pool.query(
+        'SELECT 1 FROM booking_players WHERE booking_id = $1 AND player_id = $2', [booking.id, ownerId])).rowCount, 0);
+    // A row the owner holds on their own booking (forced in via SQL) still cannot be withdrawn.
+    const ownRow = (await pool.query(
+        'INSERT INTO booking_players (booking_id, player_id) VALUES ($1, $2) RETURNING id', [booking.id, ownerId])).rows[0];
+    assert.equal((await withdraw(ownRow, owner)).status, 403);
+    assert.equal((await row(ownRow.id)).status, 'pending');
+    await pool.query('DELETE FROM booking_players WHERE id = $1', [ownRow.id]);
+
+    // Outgoing list: server-supplied booking status, start instant and can_withdraw.
+    const find = async () => (await api('/bookings/join-requests/outgoing', p1)).body.joinRequests.find(r => r.id === request.id);
+    let out = await find();
+    assert.equal(out.booking_status, 'approved');
+    assert.equal(out.can_withdraw, true);
+    const h = String(booking.start_hour).padStart(2, '0');
+    assert.equal(new Date(out.starts_at).getTime(), new Date(`2099-01-01T${h}:00:00+08:00`).getTime());
+    // The owner's views never show withdrawal times, even after a re-request.
+    assert.equal((await withdraw(request)).status, 200);
+    assert.equal((await api(`/bookings/${booking.id}/join`, p1, 'POST')).status, 201);
+    const incoming = (await api('/bookings/join-requests/incoming', owner)).body.joinRequests.find(r => r.id === request.id);
+    assert.ok(incoming);
+    assert.equal(incoming.withdrawn_at, undefined);
+    assert.equal((await decide(request, true)).body.joinRequest.withdrawn_at, undefined);
+
+    // Cancelled booking: no withdrawal offered, mutation refused.
+    assert.equal((await api(`/bookings/${booking.id}/cancel`, owner, 'PATCH')).status, 200);
+    out = await find();
+    assert.equal(out.booking_status, 'cancelled');
+    assert.equal(out.can_withdraw, false);
+    assert.equal((await withdraw(request)).status, 409);
+
+    // Started booking (2020) + withdrawn row: availability must not offer Join again.
+    const old = await fixture('2020-01-01');
+    await pool.query(`UPDATE booking_players SET status = 'withdrawn', withdrawn_at = NOW() WHERE id = $1`, [old.request.id]);
+    const slot = (await api(`/courts/${court.id}/availability?date=2020-01-01`, p1)).body.slots.find(s => s.bookingId === old.booking.id);
+    assert.equal(slot.status, 'mine-join-withdrawn');
+    assert.equal(slot.canRequestAgain, false);
+    assert.equal(slot.players, undefined);
+    // Future booking with a free seat: Join is offered again.
+    const fut = await fixture();
+    assert.equal((await withdraw(fut.request)).status, 200);
+    const open = (await api(`/courts/${court.id}/availability?date=2099-01-01`, p1)).body.slots.find(s => s.bookingId === fut.booking.id);
+    assert.equal(open.status, 'approved');
+    assert.equal(open.canRequestAgain, true);
 });

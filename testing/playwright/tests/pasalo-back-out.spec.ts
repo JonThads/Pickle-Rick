@@ -14,15 +14,17 @@ import { PlayerDashboardPage } from '../pages/PlayerDashboardPage';
 //   BACK-04-001  AC-10 duplicate-submission prevention
 //   BACK-05-001  AC-02/AC-03 only the requester, and only pending/approved, may withdraw
 //
-// The dashboard only shows TODAY's slots, so each test books the last hour of
-// the day (23:00), which is the latest start that is still "before the start"
-// for most of the day. The deadline itself (at/after the start, lock waits) is
-// proven against real PostgreSQL in backend-node/test, because a browser test
-// cannot move the server clock. Every test owns its accounts and deletes them in
-// afterEach (admin deletion removes courts and bookings with them), failures included.
+// Every test books a fixed day three calendar days ahead (10:00) and picks that
+// day in the dashboard calendar. That start is "before the start" whatever the
+// runners clock, local zone or the servers Manila zone say, so no scenario is
+// ever skipped. The deadline itself (at/after the start, lock waits) is proven
+// against real PostgreSQL in backend-node/test, because a browser test cannot move
+// the server clock. Every test owns its accounts and deletes them in afterEach
+// (admin deletion removes courts and bookings with them), failures included.
 const apiBase = 'http://localhost:4000/api';
 const password = 'Disposable-browser-password-42';
-const START_HOUR = 23;
+const START_HOUR = 10;
+const DAYS_AHEAD = 3;
 type Account = { token: string; email: string; fullName: string; user: { id: string; location: string } };
 let accounts: Account[];
 
@@ -43,19 +45,26 @@ async function register(request: APIRequestContext, role: 'admin' | 'player', lo
     return account;
 }
 
-// The app's own calendar day (local), like the dashboard's todayKey().
-function today() {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+// The booking day: the app's local calendar date (like the dashboard's todayKey())
+// plus DAYS_AHEAD, so it is always in the future in every time zone involved.
+function bookingDay() {
+    const d = new Date();
+    d.setDate(d.getDate() + DAYS_AHEAD);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, 0)}-${String(d.getDate()).padStart(2, 0)}`;
 }
 
-// The server judges the start in Manila time. The scenario is only valid while
-// the local day and the Manila day agree and 23:00 Manila has not arrived.
-function bookable23hToday() {
-    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
-    }).formatToParts(new Date()).map(p => [p.type, p.value]));
-    return `${parts.year}-${parts.month}-${parts.day}` === today() && Number(parts.hour) < START_HOUR;
+// Open the court card, then choose the booking day in the calendar popover
+// (stepping to the next month when the day falls in it).
+async function openBookingDay(page: Page) {
+    await page.locator(.motif-card).getByRole(button, { name: Book, exact: true }).click();
+    const day = bookingDay();
+    await page.getByRole(button, { name: /^\d{4}-\d{2}-\d{2}$/ }).click();
+    const dialog = page.getByRole(dialog, { name: Choose a date });
+    const [, month, dd] = day.split(-).map(Number);
+    if (month !== new Date().getMonth() + 1) await dialog.getByRole(button, { name: › }).click();
+    const availability = page.waitForResponse(r => r.url().includes(/availability) && r.url().includes(`date=${day}`));
+    await dialog.getByRole(button, { name: String(dd), exact: true }).click();
+    return availability;
 }
 
 type Fixture = {
@@ -64,7 +73,7 @@ type Fixture = {
     bookingId: string; location: string;
 };
 
-// Arrange: an admin's auto-approve court, an owner with an approved 23:00 booking today.
+// Arrange: an admin's auto-approve court, an owner with an approved 10:00 booking in three days.
 async function arrange(request: APIRequestContext): Promise<Fixture> {
     const location = `Back-${tag()}`;
     const admin = await register(request, 'admin', location, 'admin');
@@ -76,7 +85,7 @@ async function arrange(request: APIRequestContext): Promise<Fixture> {
     });
     expect(created.status()).toBe(201);
     const court = (await created.json()).court;
-    const booked = await call(request, '/bookings', owner, 'POST', { courtId: court.id, bookingDate: today(), startHour: START_HOUR });
+    const booked = await call(request, '/bookings', owner, 'POST', { courtId: court.id, bookingDate: bookingDay(), startHour: START_HOUR });
     expect(booked.status()).toBe(201);
     return { court, owner, member, other, bookingId: (await booked.json()).booking.id, location };
 }
@@ -114,7 +123,6 @@ test.beforeEach(({}, testInfo) => {
     accounts = [];
     testInfo.annotations.push({ type: 'requirement', description: 'PR-138 Pasalo Back Out' });
 });
-test.skip(() => !bookable23hToday(), 'needs a booking that starts later today in both local and Manila time');
 
 test.afterEach(async ({ request }) => {
     // Sequential deletes avoid overlapping admin cascades.
@@ -164,7 +172,7 @@ test('BACK-01-001: a pending request can be cancelled out of, then withdrawn, an
     // AC-09/AC-10: Join (Pasalo) is offered again and reuses the same request row.
     await page.locator('.motif-card').getByRole('button', { name: 'Book', exact: true }).click();
     const rejoin = page.waitForResponse(r => r.url() === `${apiBase}/bookings/${f.bookingId}/join` && r.request().method() === 'POST');
-    await page.locator('.slot-grid').getByRole('button', { name: /^11PM\s+Join \(Pasalo\)\s*1\/8$/ }).click();
+    await page.locator('.slot-grid').getByRole('button', { name: /^10AM\s+Join \(Pasalo\)\s*1\/8$/ }).click();
     expect((await rejoin).status()).toBe(201);
     await expect.poll(async () => (await outgoing(request, f.member)).find(r => r.id === joinId)?.status).toBe('pending');
 });
@@ -198,7 +206,7 @@ test('BACK-02-001: leaving an approved game frees one seat, promotes nobody and 
     expect(slot).not.toHaveProperty('players');
     expect(slot).not.toHaveProperty('ownerName');
     expect(slot).not.toHaveProperty('ownerPhotoUrl');
-    await expect(page.locator('.slot-grid').getByRole('button', { name: /^11PM\s+Join \(Pasalo\)\s*1\/8$/ })).toBeVisible();
+    await expect(page.locator('.slot-grid').getByRole('button', { name: /^10AM\s+Join \(Pasalo\)\s*1\/8$/ })).toBeVisible();
     await expect(page.getByText(f.owner.fullName)).toHaveCount(0);
     await expect(page.locator('.accordion-body .avatar')).toHaveCount(0);
 

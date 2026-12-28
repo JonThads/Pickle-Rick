@@ -61,6 +61,23 @@ test('owner, strangers and unknown ids are refused without mutation', async () =
     assert.equal(state.request.status, 'approved');
 });
 
+test('ARG-01: an owner-owned request (player = owner) cannot be withdrawn, and the owner cannot ask to join', async () => {
+    state.request = { id: 'r1', player_id: 'owner', status: 'pending' };
+    assert.equal((await withdraw('owner')).status, 403);
+    assert.deepEqual(calls, []);
+    assert.equal(state.request.status, 'pending');
+
+    Booking.findBookingById = async () => state.booking;
+    Booking.requestToJoinBooking = async () => { calls.push('insert'); return {}; };
+    let out;
+    const res = { status(code) { out = { status: code }; return { json: body => { out.body = body; } }; } };
+    for (let i = 0; i < 2; i++) { // repeated use gives the same answer
+        await controller.requestToJoin({ params: { id: 'b1' }, user: { id: 'owner' } }, res, e => { throw e; });
+        assert.equal(out.status, 409);
+    }
+    assert.deepEqual(calls, []);
+});
+
 test('disapproved and withdrawn requests are rejected; repeat withdrawal is 409', async () => {
     for (const status of ['disapproved', 'withdrawn']) {
         state.request.status = status;

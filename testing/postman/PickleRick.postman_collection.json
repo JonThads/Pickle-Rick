@@ -6574,6 +6574,41 @@
           ]
         },
         {
+          "name": "PR-138 - Owner Cannot Join Own Booking",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/{{pbBookingId}}/join",
+            "description": "PR-138 / FR-08, AC-02. An owner holding no request row cannot create one to withdraw. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.include('own booking');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "PR-138 - Withdraw Without Token Rejected",
           "request": {
             "method": "PATCH",

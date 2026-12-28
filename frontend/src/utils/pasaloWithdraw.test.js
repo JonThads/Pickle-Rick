@@ -3,9 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canWithdraw, hasStarted, withdrawConfirmation, withdrawLabel } from './pasaloWithdraw.js';
 
+// The server sends `starts_at` (absolute instant) and `booking_status`.
 // 2026-12-30 10:00 in Manila (UTC+8) is 02:00 UTC.
 const req = (status, extra = {}) => ({
-  status, court_name: 'Court A', booking_date: '2026-12-30T00:00:00.000Z', start_hour: 10, ...extra,
+  status, court_name: 'Court A', booking_date: '2026-12-30T00:00:00.000Z', start_hour: 10,
+  booking_status: 'approved', starts_at: '2026-12-30T02:00:00.000Z', ...extra,
 });
 const at = (iso) => new Date(iso);
 
@@ -22,14 +24,39 @@ test('deadline is exclusive: one second before offers, the start does not', () =
   assert.equal(canWithdraw(req('approved'), at('2026-12-30T05:00:00Z')), false);
 });
 
+test('deadline follows the server instant, not a hardcoded UTC+8 (ARG-03)', () => {
+  // Server configured with BOOKING_TIME_ZONE=UTC: 10:00 local is 10:00Z.
+  const utc = req('approved', { starts_at: '2026-12-30T10:00:00.000Z' });
+  assert.equal(canWithdraw(utc, at('2026-12-30T03:00:00Z')), true); // still 7h left
+  assert.equal(canWithdraw(utc, at('2026-12-30T09:59:59Z')), true);
+  assert.equal(canWithdraw(utc, at('2026-12-30T10:00:00Z')), false);
+  // A zone ahead of Manila: 10:00 at UTC+9 is 01:00Z, so 01:30Z is too late.
+  const ahead = req('approved', { starts_at: '2026-12-30T01:00:00.000Z' });
+  assert.equal(canWithdraw(ahead, at('2026-12-30T01:30:00Z')), false);
+});
+
+test('cancelled or unknown booking status offers nothing (ARG-02)', () => {
+  const early = at('2026-12-01T00:00:00Z');
+  assert.equal(canWithdraw(req('pending', { booking_status: 'cancelled' }), early), false);
+  assert.equal(canWithdraw(req('approved', { booking_status: 'cancelled' }), early), false);
+  assert.equal(canWithdraw(req('pending', { booking_status: 'pending' }), early), false);
+  assert.equal(canWithdraw(req('pending', { booking_status: undefined }), early), false);
+});
+
+test("the server's own can_withdraw=false is respected", () => {
+  assert.equal(canWithdraw(req('pending', { can_withdraw: false }), at('2026-12-01T00:00:00Z')), false);
+  assert.equal(canWithdraw(req('pending', { can_withdraw: true }), at('2026-12-01T00:00:00Z')), true);
+});
+
 test('disapproved and withdrawn are never offered, however early', () => {
   assert.equal(canWithdraw(req('disapproved'), at('2026-12-01T00:00:00Z')), false);
   assert.equal(canWithdraw(req('withdrawn'), at('2026-12-01T00:00:00Z')), false);
 });
 
-test('unreadable dates leave the decision to the server', () => {
-  assert.equal(hasStarted({ booking_date: null, start_hour: 10 }), false);
-  assert.equal(hasStarted({ booking_date: '2026-12-30', start_hour: undefined }), false);
+test('unreadable start leaves the timing decision to the server', () => {
+  assert.equal(hasStarted({ starts_at: null }), false);
+  assert.equal(hasStarted({}), false);
+  assert.equal(hasStarted({ starts_at: 'not a date' }), false);
 });
 
 test('repeated calls give the same answer; confirmation names the court and date', () => {

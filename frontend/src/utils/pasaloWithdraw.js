@@ -6,9 +6,9 @@
 // locks, in BOOKING_TIME_ZONE). Everything here only decides what to OFFER;
 // a button shown a moment too long just gets a clear rejection.
 
-// Same default as the backend's BOOKING_TIME_ZONE. The Manila offset is fixed
-// (UTC+8, no daylight saving), which keeps this free of any date library.
-const MANILA_OFFSET_HOURS = 8;
+// The start time is NOT computed here: the server reads the booking's wall-clock
+// start in its configured BOOKING_TIME_ZONE and sends it as the absolute
+// instant `starts_at` (ARG-03), so no time zone is hardcoded in the browser.
 
 /** Button label for a request status, or null when nothing can be withdrawn. */
 export function withdrawLabel(status) {
@@ -31,15 +31,21 @@ export function withdrawConfirmation(status, req) {
  * the server decides.
  */
 export function hasStarted(req, now = new Date()) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(req.booking_date ?? ''));
-  if (!match || !Number.isInteger(req.start_hour)) return false;
-  const [, y, m, d] = match.map(Number);
-  // Wall-clock start in Manila, expressed as a UTC instant.
-  const startUtc = Date.UTC(y, m - 1, d, req.start_hour - MANILA_OFFSET_HOURS);
-  return now.getTime() >= startUtc;
+  if (!req.starts_at) return false;
+  const startMs = new Date(req.starts_at).getTime();
+  if (Number.isNaN(startMs)) return false;
+  return now.getTime() >= startMs;
 }
 
-/** Offer the button only for pending/approved requests that have not started. */
+/**
+ * Offer the button only for pending/approved requests on an APPROVED booking
+ * that has not started (ARG-02: cancelled bookings offer nothing). A missing
+ * booking_status is treated as "not known to be approved", so it is not offered.
+ * `can_withdraw === false` is the server's own verdict at load time.
+ */
 export function canWithdraw(req, now = new Date()) {
-  return withdrawLabel(req.status) !== null && !hasStarted(req, now);
+  return withdrawLabel(req.status) !== null
+    && req.booking_status === 'approved'
+    && req.can_withdraw !== false
+    && !hasStarted(req, now);
 }

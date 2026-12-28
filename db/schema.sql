@@ -139,20 +139,33 @@ ALTER TABLE booking_players ADD COLUMN IF NOT EXISTS withdrawn_at TIMESTAMPTZ;
 ALTER TABLE booking_players ALTER COLUMN status TYPE VARCHAR(11);
 DO $$
 DECLARE
+    status_attnum SMALLINT;
     existing_check TEXT;
 BEGIN
+    SELECT attnum INTO status_attnum FROM pg_attribute
+    WHERE attrelid = 'booking_players'::regclass AND attname = 'status';
+    -- Only the legacy status rule is replaced: a CHECK on the status column
+    -- ALONE (conkey) whose list is the old pending/approved/disapproved set.
+    -- Any other custom CHECK (even one mentioning status) is left untouched.
     FOR existing_check IN
         SELECT conname FROM pg_constraint
         WHERE conrelid = 'booking_players'::regclass AND contype = 'c'
-          AND pg_get_constraintdef(oid) LIKE '%status%'
-          AND pg_get_constraintdef(oid) NOT LIKE '%withdrawn%'
+          AND conkey = ARRAY[status_attnum]
+          AND pg_get_constraintdef(oid) LIKE '%''pending''%'
+          AND pg_get_constraintdef(oid) LIKE '%''approved''%'
+          AND pg_get_constraintdef(oid) LIKE '%''disapproved''%'
+          AND pg_get_constraintdef(oid) NOT LIKE '%''withdrawn''%'
     LOOP
         EXECUTE format('ALTER TABLE booking_players DROP CONSTRAINT %I', existing_check);
     END LOOP;
+    -- Install the new rule unless a status-only CHECK already allows 'withdrawn'
+    -- (an unrelated CHECK that merely mentions the word no longer blocks it).
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conrelid = 'booking_players'::regclass AND contype = 'c'
-          AND pg_get_constraintdef(oid) LIKE '%withdrawn%'
+          AND conkey = ARRAY[status_attnum]
+          AND pg_get_constraintdef(oid) LIKE '%''withdrawn''%'
+          AND pg_get_constraintdef(oid) LIKE '%''pending''%'
     ) THEN
         ALTER TABLE booking_players ADD CONSTRAINT booking_players_status_check
             CHECK (status IN ('pending', 'approved', 'disapproved', 'withdrawn'));

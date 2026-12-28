@@ -222,6 +222,12 @@ async function requestToJoin(req, res, next) {
             return res.status(404).json({ error: 'Booking not found' });
         }
 
+        // PR-138 (ARG-01): the owner already holds a seat; asking to join their
+        // own booking is meaningless and would create a row they could withdraw.
+        if (booking.booked_by === req.user.id) {
+            return res.status(409).json({ error: 'You cannot request to join your own booking' });
+        }
+
         // MAX_PLAYERS_PER_BOOKING counts the booking OWNER too (BR: "max 8
         // players in that timeslot"), but countApprovedPlayers only counts
         // booking_players rows (joiners) - so the joiner cap is one less.
@@ -324,7 +330,9 @@ async function withdrawJoinRequest(req, res, next) {
                 return { status: 404, body: { error: 'Join request not found' } };
             }
             // Identity comes only from the verified JWT. Owners and strangers are refused.
-            if (joinRequest.player_id !== req.user.id) {
+            // The owner is refused explicitly too (ARG-01): even a row the owner
+            // somehow holds on their own booking is not theirs to withdraw.
+            if (joinRequest.player_id !== req.user.id || booking.booked_by === req.user.id) {
                 return { status: 403, body: { error: 'You do not have permission to withdraw this join request' } };
             }
             if (booking.status !== 'approved') {

@@ -205,8 +205,21 @@ async function getAvailability(req, res, next) {
                         myRequest?.status === 'pending' ? 'mine-join-pending'
                         : myRequest?.status === 'disapproved' ? 'mine-join-disapproved'
                         : 'approved';
+                    const slot = { startHour, status, bookingId: approved.id, playerCount };
+                    // PR-138 (ARG-04): a player who backed out may ask again only
+                    // while the booking has not started and has a free seat
+                    // (the same rules the API enforces under its locks). When
+                    // either fails, say so instead of offering a Join that 409s.
+                    // First-time requests (no row) keep their existing behaviour.
+                    if (myRequest?.status === 'withdrawn') {
+                        const canRequestAgain =
+                            playerCount < Booking.MAX_PLAYERS_PER_BOOKING &&
+                            await Booking.isBeforeStart(undefined, approved.id);
+                        slot.canRequestAgain = canRequestAgain;
+                        if (!canRequestAgain) slot.status = 'mine-join-withdrawn';
+                    }
                     // bookingId stays: Pasalo needs it to ask to join.
-                    slots.push({ startHour, status, bookingId: approved.id, playerCount });
+                    slots.push(slot);
                 }
             } else if (myPendingBooking) {
                 slots.push({ startHour, status: 'mine-pending' });
