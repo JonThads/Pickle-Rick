@@ -37,6 +37,7 @@ Documents are grouped by purpose, regardless of which tool wrote them.
 - [PR-122 validation guide](verification/2026-11-05-PR-122-validation.md): review,
   parallel testing instructions, results, cleanup, and pending gates.
 
+- [PR-55 secrets audit record](verification/2026-12-28-PR-55-secrets-audit.md) and [rotating secrets](workflow/rotate-secrets.md)
 - [PR-135 test case audit](verification/2026-11-09-PR-135-test-case-audit.md)
 - [PR-17 booking constraint comment audit](verification/2026-11-04-PR-17-booking-comments.md)
 - [PR-123 Pasalo approval verification](verification/2026-11-03-PR-123-pasalo-approval.md)

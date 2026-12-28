@@ -1,0 +1,3 @@
+# PR-55 (NFR-03). The only accepted gitleaks finding. Any other finding fails the Main secrets scan.
+# Made-up test password in backend-node/test/bcrypt-compatibility.test.js; it is used nowhere else (false positive).
+405962835b139b7755dcf4e60a9d0421d2404306:backend-node/test/bcrypt-compatibility.test.js:generic-api-key:11
