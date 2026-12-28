@@ -51,7 +51,28 @@ docker compose up --build -V
 - Passed on GitHub for commit `4059628`
   ([QA run](https://github.com/JonThads/Pickle-Rick/actions/runs/52203639585),
   [Development run](https://github.com/JonThads/Pickle-Rick/actions/runs/52203632464)): the backend
-  and frontend images built, backend `npm test` passed 84 of 84 including both compatibility tests,
+  and frontend images built, backend `npm test` passed 84 of 84 including all three compatibility tests,
   and the lint, boot and Postman + Playwright jobs passed.
-- Not done: a build with GitHub downloads blocked was **not simulated**
-  (Docker is unavailable here). A passing ordinary CI build does not show that.
+- Blocked-GitHub build **passed** (2026-12-28, follow-up run in a cloud sandbox with Docker), which
+  meets the ticket's first acceptance criterion. See the next section.
+
+## Build with GitHub downloads blocked
+
+Method: each build ran the unchanged `backend-node/Dockerfile` with `--no-cache` and all of its
+traffic sent through a logging proxy. For a blocked build, the proxy answered every GitHub host
+with `504 Gateway Time-out`, the error from the original failure, and the main GitHub hosts were
+also pointed at `127.0.0.1` so that a direct connection would fail too.
+
+| Build | GitHub | Result |
+| --- | --- | --- |
+| bcrypt 6 (`qa` at `a76d8ef`) | Blocked | **Built.** The proxy log shows npm registry requests only and no attempt to reach GitHub. |
+| bcrypt 5.1.1 (`182dcc1`, before the upgrade) | Blocked | **Failed**, as in the ticket: 504 on the binary download, then no Python for the source build. |
+| bcrypt 5.1.1 (`182dcc1`, before the upgrade) | Open | **Built**, after downloading from GitHub. |
+
+The two bcrypt 5 builds are controls: they show that the block works and that it alone causes the
+failure. In the image from the blocked bcrypt 6 build, with networking off, all three tests in
+`bcrypt-compatibility.test.js` passed.
+
+Limits: this covers the backend image on linux/x64 (Alpine) only. The sandbox needed its own
+certificate added to the local `node:20-alpine` base image to reach the npm registry; the project
+files were not changed for the test.
