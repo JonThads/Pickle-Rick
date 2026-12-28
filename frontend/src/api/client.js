@@ -77,6 +77,8 @@ export const api = {
   deleteAccount: (password, token) => request('/api/auth/me', { method: 'DELETE', body: { password }, token }),
 
   listCourts: (location) => request(`/api/courts?location=${encodeURIComponent(location)}`),
+  // PR-136: cities that have courts, for the player's city picker.
+  listCourtLocations: () => request('/api/courts/locations'),
   listMyCourts: () => request('/api/courts/mine'),
   createCourt: (payload) => request('/api/courts', { method: 'POST', body: payload }),
   getCourtAvailability: (courtId, date) =>

@@ -11,9 +11,25 @@
   those specific timeslots are joined into one booking in the UI. For
   example, 8 AM to 9 AM, 9 AM to 10 AM, and 10 AM to 11 AM booked by
   Player A should appear as one 8 AM–11 AM block.
-- Players can only see and book Courts that are in their location. Example:
-  Player A's location is Davao, so only Courts from Davao can appear in
-  their selection.
+- A Player's profile location is their home city. It is the default city
+  of the court search, and a Player can return to it at any time. Players
+  can search and book Courts in any city, so travelling Players can book,
+  and searching or booking in another city never changes the profile
+  location. Example: Player A's location is Cebu, so the search opens on
+  Cebu Courts; while visiting Davao, Player A selects Davao and books a
+  Davao Court, and their profile still says Cebu. If the home city has no
+  Courts it stays selected with an empty state and another city can be
+  chosen. City choices come from the locations of existing Courts, are
+  shown once (letter case and surrounding spaces ignored), spelled
+  consistently and sorted alphabetically. Court search ignores letter case
+  and surrounding spaces. (Changed 2026-12-28, PR-136, by the CEO;
+  replaces the earlier rule that Players could only see and book Courts in
+  their own location.)
+- On a booked hour, only the booking's owner and its approved "Pasalo"
+  members can see who is playing (names and photos). Every other Player,
+  including one with a pending or declined join request, sees only the
+  number of players: the owner plus approved members, with pending and
+  declined requests not counted (PR-136).
 - On a Manually Approved Court, several players can each request the same
   hour timeslot and day. The requests stay Pending so the Court's Admin can
   decide which player's booking to approve; approving one cancels the others.
