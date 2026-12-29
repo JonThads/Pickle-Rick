@@ -55,6 +55,14 @@
   the Player has a "Pasalo" section on their Dashboard where they can
   Approve or Disapprove a "Pasalo" Request. Only a maximum of 8 players are
   allowed in that timeslot.
+- A Player with a pending or approved "Pasalo" request can back out ("Withdraw
+  request" / "Leave game") until the booking's scheduled start, exclusive, in
+  the booking time zone (`BOOKING_TIME_ZONE`, default `Asia/Manila`). Only
+  approved bookings allow it. A seat that is left is simply freed: pending
+  requests stay and the owner chooses whom to approve (PR-138).
+- A Player who backed out may ask again as a new pending request before the
+  start, if the booking has room. A disapproved Player can neither ask again
+  nor back out. Only the latest withdrawal time is kept (PR-138).
 
 ## Purchasing Rules
 

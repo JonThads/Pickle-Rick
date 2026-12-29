@@ -6483,6 +6483,1095 @@
       ]
     },
     {
+      "name": "Pasalo Back Out - PR-138",
+      "item": [
+        {
+          "name": "PR-138 - Create Disposable Booking",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"courtId\": \"{{autoCourtId}}\",\n  \"bookingDate\": \"{{bookingDate}}\",\n  \"startHour\": 20\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.collectionVariables.set('pbBookingId', pm.response.json().booking.id);",
+                  "pm.test('booking approved', () => { pm.expect(pm.response.json().booking.status).to.eql('approved'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Joiner 1 Requests (Pending)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/{{pbBookingId}}/join",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.collectionVariables.set('pbJoin1Id', pm.response.json().joinRequest.id);",
+                  "pm.test('pending', () => { pm.expect(pm.response.json().joinRequest.status).to.eql('pending'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Owner Cannot Join Own Booking",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/{{pbBookingId}}/join",
+            "description": "PR-138 / FR-08, AC-02. An owner holding no request row cannot create one to withdraw. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.include('own booking');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Withdraw Without Token Rejected",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{pbJoin1Id}}/withdraw",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Withdraw By Owner Forbidden",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{pbJoin1Id}}/withdraw",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Withdraw By Other Player Forbidden",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{pbJoin1Id}}/withdraw",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner2Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Withdraw Unknown Request 404",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/00000000-0000-0000-0000-000000000000/withdraw",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 404', () => pm.response.to.have.status(404));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Refusals Left Request Pending",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/incoming",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.test('still pending for owner', () => { const r=pm.response.json().joinRequests.find(r=>r.id===pm.collectionVariables.get('pbJoin1Id'));pm.expect(r).to.be.an('object');pm.expect(r.status).to.eql('pending'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Withdraw Pending Request",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{pbJoin1Id}}/withdraw",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.test('withdrawn with timestamp, same row', () => { const r=pm.response.json().joinRequest;pm.expect(r.id).to.eql(pm.collectionVariables.get('pbJoin1Id'));pm.expect(r.status).to.eql('withdrawn');pm.expect(r.withdrawn_at).to.be.a('string').and.not.empty;pm.collectionVariables.set('pbFirstWithdrawnAt', r.withdrawn_at); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Withdrawn Request Leaves Owner Approval List",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/incoming",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.test('not listed', () => { pm.expect(pm.response.json().joinRequests.map(r=>r.id)).to.not.include(pm.collectionVariables.get('pbJoin1Id')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Outgoing Shows Withdrawn",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/outgoing",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.test('withdrawn', () => { const r=pm.response.json().joinRequests.find(r=>r.id===pm.collectionVariables.get('pbJoin1Id'));pm.expect(r.status).to.eql('withdrawn'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Withdraw Twice Rejected",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{pbJoin1Id}}/withdraw",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});",
+                  "pm.test('already withdrawn', () => { pm.expect(pm.response.json().error).to.include('withdrawn'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Owner Cannot Approve Withdrawn Request",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{pbJoin1Id}}",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approve\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});",
+                  "pm.test('no longer pending', () => { pm.expect(pm.response.json().error).to.include('no longer pending'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Re-request Reuses Same Row",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/{{pbBookingId}}/join",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.test('pending again, same id, timestamp kept', () => { const r=pm.response.json().joinRequest;pm.expect(r.id).to.eql(pm.collectionVariables.get('pbJoin1Id'));pm.expect(r.status).to.eql('pending');pm.expect(new Date(r.withdrawn_at).getTime()).to.eql(new Date(pm.collectionVariables.get('pbFirstWithdrawnAt')).getTime()); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Re-request While Pending Rejected",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/{{pbBookingId}}/join",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Owner Approves Re-request",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{pbJoin1Id}}",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approve\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.test('approved, withdrawn_at not disclosed to the owner (ARG-06)', () => { const r=pm.response.json().joinRequest;pm.expect(r.status).to.eql('approved');pm.expect(r).to.not.have.property('withdrawn_at'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Requester Sees Withdrawn Time Preserved",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/outgoing",
+            "description": "PR-138 / FR-08, Pasalo Rules. The requester's own outgoing list is where withdrawn_at is visible. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.joinRequests).to.be.an('array');",
+                  "});",
+                  "pm.test('approved, withdrawn_at preserved for the requester', () => { const r=pm.response.json().joinRequests.find(r=>r.id===pm.collectionVariables.get('pbJoin1Id'));pm.expect(r.status).to.eql('approved');pm.expect(new Date(r.withdrawn_at).getTime()).to.eql(new Date(pm.collectionVariables.get('pbFirstWithdrawnAt')).getTime()); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Member Sees Roster Before Leaving",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/courts/{{autoCourtId}}/availability?date={{bookingDate}}",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.test('member sees owner and self', () => { const s=pm.response.json().slots[20];pm.expect(s.status).to.eql('mine-approved');pm.expect(s.playerCount).to.eql(2);pm.expect(s.players).to.have.lengthOf(1); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Leave Approved Game",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{pbJoin1Id}}/withdraw",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.test('withdrawn, timestamp replaced by the newer withdrawal', () => { const r=pm.response.json().joinRequest;pm.expect(r.id).to.eql(pm.collectionVariables.get('pbJoin1Id'));pm.expect(r.status).to.eql('withdrawn');pm.expect(new Date(r.withdrawn_at).getTime()).to.be.above(new Date(pm.collectionVariables.get('pbFirstWithdrawnAt')).getTime()); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Former Member Sees Count Only",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/courts/{{autoCourtId}}/availability?date={{bookingDate}}",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.test('seat freed, no names or photos', () => { const s=pm.response.json().slots[20];pm.expect(s.status).to.not.eql('mine-approved');pm.expect(s.playerCount).to.eql(1);pm.expect(s).to.not.have.any.keys('players','ownerName','ownerPhotoUrl');pm.expect(JSON.stringify(s)).to.not.match(/full_name|photo/i); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Owner Still Sees Booking After Departure",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/courts/{{autoCourtId}}/availability?date={{bookingDate}}",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.test('booking stays approved with no members', () => { const s=pm.response.json().slots[20];pm.expect(s.status).to.eql('mine-approved');pm.expect(s.playerCount).to.eql(1);pm.expect(s.players).to.have.lengthOf(0); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Joiner 2 Requests",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/{{pbBookingId}}/join",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner2Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.collectionVariables.set('pbJoin2Id', pm.response.json().joinRequest.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Owner Disapproves Joiner 2",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{pbJoin2Id}}",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approve\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.test('disapproved', () => { pm.expect(pm.response.json().joinRequest.status).to.eql('disapproved'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Disapproved Cannot Withdraw",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{pbJoin2Id}}/withdraw",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner2Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Disapproved Cannot Re-request",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/{{pbBookingId}}/join",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner2Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Joiner 3 Requests Before Cancellation",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/{{pbBookingId}}/join",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner3Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});",
+                  "pm.collectionVariables.set('pbJoin3Id', pm.response.json().joinRequest.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Owner Cancels Booking",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/{{pbBookingId}}/cancel",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Cancelled Booking Rejects Withdrawal",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/join-requests/{{pbJoin3Id}}/withdraw",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner3Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PR-138 - Cancelled Booking Rejects Re-request",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/{{pbBookingId}}/join",
+            "description": "PR-138 / FR-08, Pasalo Rules. Run the full collection; the per-run account cleanup owns these fixtures.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{joiner1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-138 / FR-08: Pasalo back out. Assertions come from the ticket criteria.",
+                  "pm.test('status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('response shape', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Book In Any City - PR-136",
       "item": [
         {
@@ -9124,6 +10213,31 @@
     {
       "key": "travelJoinId",
       "value": ""
+    },
+    {
+      "key": "pbBookingId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "pbJoin1Id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "pbJoin2Id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "pbJoin3Id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "pbFirstWithdrawnAt",
+      "value": "",
+      "type": "string"
     }
   ]
 }

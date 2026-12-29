@@ -12,6 +12,18 @@ import Toast from '../components/Toast.jsx';
 import NotificationsPanel from '../components/NotificationsPanel.jsx';
 import { todayKey } from '../utils/date.js';
 import {
+  canWithdraw,
+  isOutcomeUncertain,
+  MEMBERSHIP_CHANNEL,
+  SLOT_MEMBERSHIP_UNCONFIRMED,
+  isOwnMembershipChange,
+  markOutgoingWithdrawn,
+  membershipChangeMessage,
+  stripRosterForBooking,
+  withdrawConfirmation,
+  withdrawLabel,
+} from '../utils/pasaloWithdraw.js';
+import {
   buildCityOptions,
   createRequestGate,
   matchCityOption,
@@ -68,8 +80,18 @@ const SLOT_LABELS = {
   'mine-pending': 'Requested',
   'mine-join-pending': 'Requested',
   'mine-join-disapproved': 'Declined',
+  // PR-138 (ARG-04): backed out and cannot ask again (started or full); the
+  // server decides this, so no Join is offered that would be refused.
+  'mine-join-withdrawn': 'Withdrawn',
   'mine-approved': 'Booked',
+  // PR-138 (M4): membership unknown until the server answers; no Join offered.
+  [SLOT_MEMBERSHIP_UNCONFIRMED]: 'Checking…',
 };
+
+const slotKey = (courtId, date, hour) => `${courtId}|${date}|${hour}`;
+
+// Seat cap per booking (owner + approved members); mirrors the backend rule.
+const MAX_PLAYERS = 8;
 
 /**
  * Business Rules doc: "consecutive hour time slots booked by a specific
@@ -152,6 +174,18 @@ export default function PlayerDashboard() {
   const [bookings, setBookings] = useState([]);
   const [incoming, setIncoming] = useState([]);
   const [outgoing, setOutgoing] = useState([]);
+  // PR-138: ids of requests being withdrawn (ref blocks double clicks at once,
+  // state re-renders the disabled button).
+  const withdrawingRef = useRef(new Set());
+  const [withdrawing, setWithdrawing] = useState(() => new Set());
+  // PR-138 (QA M5): the same protection for booking / Join (Pasalo) clicks,
+  // keyed by start hour, so a double click sends one request and shows progress.
+  const slotBusyRef = useRef(new Set());
+  const [slotBusy, setSlotBusy] = useState(() => new Set());
+  // The court and date on screen RIGHT NOW. Async code started in an earlier
+  // render reads this, not its own stale closure (QA M6).
+  const latestViewRef = useRef({ selectedCourt: null, bookingDate: null });
+  latestViewRef.current = { selectedCourt, bookingDate };
   // For a retry of the city list.
   const [locationsTry, setLocationsTry] = useState(0);
   const [courtsTry, setCourtsTry] = useState(0);
@@ -276,12 +310,19 @@ export default function PlayerDashboard() {
   // only the newest reply is applied; the effect cleanup (court / date / city
   // / account change) makes every reply still in flight stale.
   async function loadSlots() {
-    if (!selectedCourt) return;
+    // Read the view from the ref: this may be called from an action begun in an
+    // older render, and must load what is on screen now.
+    const { selectedCourt: court, bookingDate: date } = latestViewRef.current;
+    if (!court) {
+      slotsGate.invalidate();
+      setSlotsLoading(false);
+      return;
+    }
     const id = slotsGate.start();
     setSlotsLoading(true);
     setSlotsError(null);
     try {
-      const { slots } = await api.getCourtAvailability(selectedCourt.id, bookingDate);
+      const { slots } = await api.getCourtAvailability(court.id, date);
       if (!slotsGate.isCurrent(id)) return;
       setSlots(slots);
     } catch (err) {
@@ -328,7 +369,7 @@ export default function PlayerDashboard() {
   // player changed either; `ctx` lets it notice and skip what no longer fits.
   const captureActionContext = () => ({ account: accountGate.token(), view: viewGate.token() });
 
-  async function refreshAfterAction(ctx) {
+  async function refreshAfterAction(ctx, { alwaysReloadSlots = false } = {}) {
     // Another account is signed in now: nothing here belongs to it.
     if (!accountGate.isCurrent(ctx.account)) return;
     const listsId = listsGate.start();
@@ -336,7 +377,9 @@ export default function PlayerDashboard() {
     // Availability only if the same court and date are still on screen. This
     // closure is from the render the action began in, so without the check it
     // would reload the OLD court's slots over the newly selected one (PR-136).
-    if (viewGate.isCurrent(ctx.view)) tasks.push(loadSlots());
+    // Exception: after leaving a game the slots must be reloaded for whatever
+    // is on screen, because the invalidation above dropped any reply in flight.
+    if (alwaysReloadSlots || viewGate.isCurrent(ctx.view)) tasks.push(loadSlots());
     await Promise.all(tasks);
   }
 
@@ -344,10 +387,17 @@ export default function PlayerDashboard() {
     // Already-confirmed/requested slots don't trigger a new API call -
     // clicking just expands an inline panel showing who's playing (or, for
     // a still-pending request, a reminder that it's awaiting approval).
-    if (['mine-pending', 'mine-approved', 'mine-join-pending', 'mine-join-disapproved'].includes(slot.status)) {
+    if (['mine-pending', 'mine-approved', 'mine-join-pending', 'mine-join-disapproved', 'mine-join-withdrawn', SLOT_MEMBERSHIP_UNCONFIRMED].includes(slot.status)) {
       setExpandedHour((h) => (h === slot.startHour ? null : slot.startHour));
       return;
     }
+
+    // One request per slot at a time (QA M5): the ref blocks a second click at
+    // once; the state shows progress and disables the button.
+    const busyKey = slotKey(selectedCourt?.id, bookingDate, slot.startHour);
+    if (slotBusyRef.current.has(busyKey)) return;
+    slotBusyRef.current.add(busyKey);
+    setSlotBusy(new Set(slotBusyRef.current));
 
     setError(null);
     const ctx = captureActionContext();
@@ -360,19 +410,125 @@ export default function PlayerDashboard() {
       await refreshAfterAction(ctx);
     } catch (err) {
       // A different account must not see the previous account's error.
-      if (accountGate.isCurrent(ctx.account)) setError(err.message);
+      if (accountGate.isCurrent(ctx.account)) {
+        setError(err.message);
+        refreshAfterAction(ctx); // the slot may have changed under us (full, started)
+      }
+    } finally {
+      slotBusyRef.current.delete(busyKey);
+      setSlotBusy(new Set(slotBusyRef.current));
     }
   }
 
-  async function handleRespond(joinRequestId, approve) {
+  async function handleRespond(joinRequestId, approve, requestedAt) {
     const ctx = captureActionContext();
     try {
-      await api.respondToJoinRequest(joinRequestId, approve);
+      // requestedAt binds the decision to the request the owner actually saw.
+      await api.respondToJoinRequest(joinRequestId, approve, requestedAt);
       await refreshAfterAction(ctx);
     } catch (err) {
-      if (accountGate.isCurrent(ctx.account)) setError(err.message);
+      if (accountGate.isCurrent(ctx.account)) {
+        setError(err.message);
+        refreshAfterAction(ctx); // a stale (409) decision: show the current list
+      }
     }
   }
+
+  // PR-138 (FR-15, UC-05-04): withdraw a pending request / leave an approved
+  // game. Confirmation first; cancelling it sends nothing. `withdrawing` holds
+  // the request ids in flight so a double click cannot submit twice.
+  async function handleWithdraw(req) {
+    if (withdrawingRef.current.has(req.id)) return;
+    if (!window.confirm(withdrawConfirmation(req.status, req))) return;
+    withdrawingRef.current.add(req.id);
+    setWithdrawing(new Set(withdrawingRef.current));
+    setError(null);
+    const ctx = captureActionContext();
+    try {
+      await api.withdrawJoinRequest(req.id, req.requested_at);
+      if (accountGate.isCurrent(ctx.account)) {
+        // Privacy (AC-07, QA M6): any availability reply still in flight was
+        // asked for while this player was a member and may carry names and
+        // photos. Invalidate it so it can never be applied after departure.
+        slotsGate.invalidate();
+        // Then drop the roster locally at once, so names and photos are gone
+        // even if the reload below is slow or fails. The server already
+        // refuses them to a former member.
+        setExpandedHour(null);
+        setBookings((list) => list.filter((b) => b.id !== req.booking_id));
+        setSlots((list) => stripRosterForBooking(list, req.booking_id, req.status === 'approved' ? 1 : 0, MAX_PLAYERS));
+        // QA M1: show "withdrawn" and drop the button now, so a failed reload
+        // cannot leave an actionable request that the server will refuse.
+        setOutgoing((list) => markOutgoingWithdrawn(list, req.id));
+        announceMembershipChange(req.booking_id); // M3: other tabs drop their roster
+      }
+      // loadSlots reads the court/date on screen now, so a reload happens even
+      // when the player moved to another view while the request was running.
+      await refreshAfterAction(ctx, { alwaysReloadSlots: true });
+    } catch (err) {
+      // e.g. the start time passed, or the owner changed the request first.
+      if (accountGate.isCurrent(ctx.account)) {
+        setError(err.message);
+        if (isOutcomeUncertain(err)) {
+          // ARG-01: the server may have committed the departure although the
+          // reply was lost. Hide names and photos until an availability reply
+          // proves this player is still a member; a failed reload therefore
+          // leaves the safe count-only view, never the old roster.
+          slotsGate.invalidate();
+          setExpandedHour(null);
+          setSlots((list) => stripRosterForBooking(list, req.booking_id, 0, MAX_PLAYERS, true));
+          announceMembershipChange(req.booking_id);
+        }
+        // Show the true state; the slot reload restores the roster only if
+        // membership is confirmed.
+        refreshAfterAction(ctx, { alwaysReloadSlots: true });
+      }
+    } finally {
+      withdrawingRef.current.delete(req.id);
+      setWithdrawing(new Set(withdrawingRef.current));
+    }
+  }
+
+  // M3 (AC-07): tell the other tabs of this account that membership changed.
+  const channelRef = useRef(null);
+  function announceMembershipChange(bookingId) {
+    channelRef.current?.postMessage(membershipChangeMessage(user?.id, bookingId));
+  }
+
+  // Latest handler in a ref so the channel listener never uses a stale closure.
+  const onMembershipChangeRef = useRef(null);
+  onMembershipChangeRef.current = (bookingId) => {
+    // Drop any roster reply in flight and hide cached names/photos now; the
+    // reload then shows what the server allows (count only for a former member).
+    slotsGate.invalidate();
+    setExpandedHour(null);
+    setSlots((list) => stripRosterForBooking(list, bookingId, 0, MAX_PLAYERS, true));
+    refreshAfterAction(captureActionContext(), { alwaysReloadSlots: true });
+  };
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return undefined;
+    const channel = new BroadcastChannel(MEMBERSHIP_CHANNEL);
+    channelRef.current = channel;
+    channel.onmessage = (e) => {
+      if (isOwnMembershipChange(e.data, user?.id)) onMembershipChangeRef.current(e.data.bookingId);
+    };
+    return () => { channelRef.current = null; channel.close(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey]);
+
+  // M3: returning to a tab revalidates availability, so a roster cached while
+  // the tab was in the background is replaced by what the server allows now.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAfterAction(captureActionContext(), { alwaysReloadSlots: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey]);
 
   const myBookingBlocks = useMemo(() => groupConsecutiveBookings(bookings), [bookings]);
   const expandedSlot = slots.find((s) => s.startHour === expandedHour);
@@ -472,16 +628,19 @@ export default function PlayerDashboard() {
                     // PR-136: outsiders get only `playerCount` (owner + approved
                     // members), never names; owners/members also get the roster.
                     const seatCount = slotSeatCount(slot);
+                    const busy = slotBusy.has(slotKey(court.id, bookingDate, slot.startHour));
                     return (
                       <button
                         type="button"
                         key={slot.startHour}
                         className={`slot-button ${slot.status}`}
+                        disabled={busy}
+                        aria-busy={busy}
                         onClick={() => handleSlotClick(slot)}
                       >
                         {formatHour(slot.startHour)}
                         <br />
-                        <span style={{ fontSize: '0.72rem' }}>{SLOT_LABELS[slot.status]}</span>
+                        <span style={{ fontSize: '0.72rem' }}>{busy ? 'Working…' : SLOT_LABELS[slot.status]}</span>
                         {seatCount != null && (
                           <>
                             <br />
@@ -500,6 +659,8 @@ export default function PlayerDashboard() {
                         'mine-pending': 'awaiting admin approval',
                         'mine-join-pending': 'awaiting approval from the booking owner',
                         'mine-join-disapproved': 'the booking owner declined your request',
+                        'mine-join-withdrawn': 'you backed out, and asking again is closed (full or already started)',
+                        [SLOT_MEMBERSHIP_UNCONFIRMED]: 'confirming your membership with the server',
                       }[expandedSlot.status] || 'players in this booking'}
                     </p>
                     {expandedSlot.status === 'mine-approved' && (
@@ -565,8 +726,8 @@ export default function PlayerDashboard() {
                 {req.court_name} · {dateOnly(req.booking_date)} · {formatHour(req.start_hour)}
               </p>
             </div>
-            <button type="button" onClick={() => handleRespond(req.id, true)}>Approve</button>
-            <button type="button" className="danger" onClick={() => handleRespond(req.id, false)}>Reject</button>
+            <button type="button" onClick={() => handleRespond(req.id, true, req.requested_at)}>Approve</button>
+            <button type="button" className="danger" onClick={() => handleRespond(req.id, false, req.requested_at)}>Reject</button>
           </div>
         ))}
         {incoming.length === 0 && <p style={{ color: 'var(--color-ink-muted)' }}>No pending requests.</p>}
@@ -580,6 +741,17 @@ export default function PlayerDashboard() {
             <p style={{ margin: '0.25rem 0 0' }}>
               {req.court_name} · {dateOnly(req.booking_date)} · {formatHour(req.start_hour)}
             </p>
+            {canWithdraw(req) && (
+              <button
+                type="button"
+                className="secondary"
+                style={{ marginTop: '0.5rem' }}
+                disabled={withdrawing.has(req.id)}
+                onClick={() => handleWithdraw(req)}
+              >
+                {withdrawing.has(req.id) ? 'Working…' : withdrawLabel(req.status)}
+              </button>
+            )}
           </div>
         ))}
         {outgoing.length === 0 && <p style={{ color: 'var(--color-ink-muted)' }}>You haven't asked to join anyone's booking.</p>}
