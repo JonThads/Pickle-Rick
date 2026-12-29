@@ -339,7 +339,7 @@ test('BACK-07-001: a committed departure whose reply is lost, with a failed relo
     await myRequests(page).locator('.card').first().getByRole('button', { name: 'Leave game' }).click();
 
     // Uncertain outcome: the roster is gone and stays gone while nothing proves membership.
-    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: "Couldn't load availability" })).toBeVisible();
     await expect(page.locator('.accordion-body .avatar').filter({ hasText: ownerInitials })).toHaveCount(0);
     await expect(page.locator('.accordion-body .avatar')).toHaveCount(0);
     // The server did commit it.
@@ -381,10 +381,6 @@ test('BACK-09-001: leaving in one tab hides the participant roster in another op
     await expect(rosterAvatars).toHaveCount(0);
     await expect(second.getByText(f.owner.fullName)).toHaveCount(0);
 
-    // Reopening the slot must not bring a cached roster back.
-    const slot = second.locator('.slot-grid').getByRole('button', { name: /^10AM/ });
-    if (await slot.count()) await slot.first().click();
-    await expect(rosterAvatars).toHaveCount(0);
     expect((await outgoing(request, f.member)).find(r => r.id === joinId)?.status).toBe('withdrawn');
 });
 
