@@ -14,7 +14,11 @@ import { todayKey } from '../utils/date.js';
 import {
   canWithdraw,
   isOutcomeUncertain,
+  MEMBERSHIP_CHANNEL,
+  SLOT_MEMBERSHIP_UNCONFIRMED,
+  isOwnMembershipChange,
   markOutgoingWithdrawn,
+  membershipChangeMessage,
   stripRosterForBooking,
   withdrawConfirmation,
   withdrawLabel,
@@ -80,6 +84,8 @@ const SLOT_LABELS = {
   // server decides this, so no Join is offered that would be refused.
   'mine-join-withdrawn': 'Withdrawn',
   'mine-approved': 'Booked',
+  // PR-138 (M4): membership unknown until the server answers; no Join offered.
+  [SLOT_MEMBERSHIP_UNCONFIRMED]: 'Checking…',
 };
 
 const slotKey = (courtId, date, hour) => `${courtId}|${date}|${hour}`;
@@ -381,7 +387,7 @@ export default function PlayerDashboard() {
     // Already-confirmed/requested slots don't trigger a new API call -
     // clicking just expands an inline panel showing who's playing (or, for
     // a still-pending request, a reminder that it's awaiting approval).
-    if (['mine-pending', 'mine-approved', 'mine-join-pending', 'mine-join-disapproved', 'mine-join-withdrawn'].includes(slot.status)) {
+    if (['mine-pending', 'mine-approved', 'mine-join-pending', 'mine-join-disapproved', 'mine-join-withdrawn', SLOT_MEMBERSHIP_UNCONFIRMED].includes(slot.status)) {
       setExpandedHour((h) => (h === slot.startHour ? null : slot.startHour));
       return;
     }
@@ -454,6 +460,7 @@ export default function PlayerDashboard() {
         // QA M1: show "withdrawn" and drop the button now, so a failed reload
         // cannot leave an actionable request that the server will refuse.
         setOutgoing((list) => markOutgoingWithdrawn(list, req.id));
+        announceMembershipChange(req.booking_id); // M3: other tabs drop their roster
       }
       // loadSlots reads the court/date on screen now, so a reload happens even
       // when the player moved to another view while the request was running.
@@ -469,7 +476,8 @@ export default function PlayerDashboard() {
           // leaves the safe count-only view, never the old roster.
           slotsGate.invalidate();
           setExpandedHour(null);
-          setSlots((list) => stripRosterForBooking(list, req.booking_id, 0, MAX_PLAYERS));
+          setSlots((list) => stripRosterForBooking(list, req.booking_id, 0, MAX_PLAYERS, true));
+          announceMembershipChange(req.booking_id);
         }
         // Show the true state; the slot reload restores the roster only if
         // membership is confirmed.
@@ -480,6 +488,47 @@ export default function PlayerDashboard() {
       setWithdrawing(new Set(withdrawingRef.current));
     }
   }
+
+  // M3 (AC-07): tell the other tabs of this account that membership changed.
+  const channelRef = useRef(null);
+  function announceMembershipChange(bookingId) {
+    channelRef.current?.postMessage(membershipChangeMessage(user?.id, bookingId));
+  }
+
+  // Latest handler in a ref so the channel listener never uses a stale closure.
+  const onMembershipChangeRef = useRef(null);
+  onMembershipChangeRef.current = (bookingId) => {
+    // Drop any roster reply in flight and hide cached names/photos now; the
+    // reload then shows what the server allows (count only for a former member).
+    slotsGate.invalidate();
+    setExpandedHour(null);
+    setSlots((list) => stripRosterForBooking(list, bookingId, 0, MAX_PLAYERS, true));
+    refreshAfterAction(captureActionContext(), { alwaysReloadSlots: true });
+  };
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return undefined;
+    const channel = new BroadcastChannel(MEMBERSHIP_CHANNEL);
+    channelRef.current = channel;
+    channel.onmessage = (e) => {
+      if (isOwnMembershipChange(e.data, user?.id)) onMembershipChangeRef.current(e.data.bookingId);
+    };
+    return () => { channelRef.current = null; channel.close(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey]);
+
+  // M3: returning to a tab revalidates availability, so a roster cached while
+  // the tab was in the background is replaced by what the server allows now.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAfterAction(captureActionContext(), { alwaysReloadSlots: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey]);
 
   const myBookingBlocks = useMemo(() => groupConsecutiveBookings(bookings), [bookings]);
   const expandedSlot = slots.find((s) => s.startHour === expandedHour);
@@ -611,6 +660,7 @@ export default function PlayerDashboard() {
                         'mine-join-pending': 'awaiting approval from the booking owner',
                         'mine-join-disapproved': 'the booking owner declined your request',
                         'mine-join-withdrawn': 'you backed out, and asking again is closed (full or already started)',
+                        [SLOT_MEMBERSHIP_UNCONFIRMED]: 'confirming your membership with the server',
                       }[expandedSlot.status] || 'players in this booking'}
                     </p>
                     {expandedSlot.status === 'mine-approved' && (

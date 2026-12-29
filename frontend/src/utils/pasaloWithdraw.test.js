@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canWithdraw, hasStarted, isOutcomeUncertain, markOutgoingWithdrawn, stripRosterForBooking,
+  SLOT_MEMBERSHIP_UNCONFIRMED, canWithdraw, hasStarted, isOutcomeUncertain, isOwnMembershipChange,
+  markOutgoingWithdrawn, membershipChangeMessage, stripRosterForBooking,
   withdrawConfirmation, withdrawLabel,
 } from './pasaloWithdraw.js';
 
@@ -112,6 +113,41 @@ test('M1: a confirmed withdrawal shows withdrawn with no button, even if the rel
   assert.equal(next[1].status, 'pending');
   assert.equal(list[0].status, 'approved'); // input not mutated
   assert.deepEqual(markOutgoingWithdrawn(next, 'r1'), next); // repeat is harmless
+});
+
+// M4 / L2: a refused withdrawal (409 after the deadline) whose reload fails must
+// not offer Join while the player may still be an approved member.
+test('M4: uncertain membership gives a count-only, non-actionable slot (never Join)', () => {
+  const other0 = { startHour: 11, bookingId: 'b2', status: 'approved', playerCount: 2 };
+  const [s, other] = stripRosterForBooking([rosterSlot, other0], 'b1', 0, 8, true);
+  assert.equal(s.status, SLOT_MEMBERSHIP_UNCONFIRMED);
+  assert.notEqual(s.status, 'approved'); // 'approved' is what the grid shows as Join (Pasalo)
+  assert.equal(s.playerCount, 5); // 5 < 8: the old code gave 'approved' here
+  assert.deepEqual(Object.keys(s).sort(), ['bookingId', 'playerCount', 'startHour', 'status']);
+  assert.equal(other, other0); // other bookings untouched
+  assert.deepEqual(stripRosterForBooking([s], 'b1', 0, 8, true)[0], s); // repeat is stable
+  assert.equal(stripRosterForBooking([{ ...rosterSlot, playerCount: 8 }], 'b1', 0, 8, true)[0].status, SLOT_MEMBERSHIP_UNCONFIRMED);
+});
+
+// M3: the cross-tab message.
+test('M3: membership messages carry only ids and are accepted only for the same account', () => {
+  const msg = membershipChangeMessage('u1', 'b1');
+  assert.deepEqual(msg, { type: 'membership-changed', userId: 'u1', bookingId: 'b1' });
+  assert.equal(isOwnMembershipChange(msg, 'u1'), true);
+  assert.equal(isOwnMembershipChange(msg, 'u2'), false); // another account in this browser
+  assert.equal(isOwnMembershipChange(msg, undefined), false); // signed out
+  assert.equal(isOwnMembershipChange(null, 'u1'), false);
+  assert.equal(isOwnMembershipChange({ type: 'other', userId: 'u1', bookingId: 'b1' }, 'u1'), false);
+  assert.equal(isOwnMembershipChange(membershipChangeMessage('u1', ''), 'u1'), false);
+  assert.equal(isOwnMembershipChange(membershipChangeMessage(7, 'b1'), 7), true); // numeric ids
+});
+
+test('M3: a second tab strips its cached roster when told, and stays non-actionable', () => {
+  const [s] = stripRosterForBooking([rosterSlot], 'b1', 0, 8, true);
+  assert.equal(s.players, undefined);
+  assert.equal(s.ownerName, undefined);
+  assert.equal(s.ownerPhotoUrl, undefined);
+  assert.equal(s.status, SLOT_MEMBERSHIP_UNCONFIRMED);
 });
 
 test('ARG-05: duplicate withdrawal (409) + failed reload leaves a count-only slot', () => {

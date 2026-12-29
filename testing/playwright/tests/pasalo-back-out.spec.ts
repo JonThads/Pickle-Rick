@@ -346,6 +346,81 @@ test('BACK-07-001: a committed departure whose reply is lost, with a failed relo
     expect((await outgoing(request, f.member)).find(r => r.id === joinId)?.status).toBe('withdrawn');
 });
 
+// ---- Review-round regressions (Argus M3, M4) ----
+//   BACK-09-001  AC-07 a second tab of the same account loses the roster once the first tab leaves (M3)
+//   BACK-10-001  AC-09/AC-10 a refused departure plus a failed reload never offers Join (M4)
+
+test('BACK-09-001: leaving in one tab hides the participant roster in another open tab of the same account (M3)', async ({ page, request }) => {
+    const f = await arrange(request);
+    const joinId = await join(request, f, f.member);
+    await approve(request, f, joinId);
+    const ownerInitials = f.owner.fullName.trim().split(/\s+/).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+
+    // Two tabs of one browser context: the same account, one shared origin.
+    await logIn(page, f.member);
+    const second = await page.context().newPage();
+    await logIn(second, f.member);
+
+    // Tab two opens the booking and has the roster (and so a cached copy) on screen.
+    await openBookingDay(second);
+    await second.locator('.slot-grid').getByRole('button', { name: /^10AM/ }).click();
+    const rosterAvatars = second.locator('.accordion-body .avatar');
+    await expect(rosterAvatars.filter({ hasText: ownerInitials }).first()).toBeVisible();
+
+    // Tab one leaves the game.
+    page.once('dialog', dialog => dialog.accept());
+    const patched = page.waitForResponse(r => r.url().endsWith(`/join-requests/${joinId}/withdraw`));
+    await page.locator('.card').filter({ hasText: f.court.name }).getByRole('button', { name: 'Leave game' }).first().click();
+    expect((await patched).status()).toBe(200);
+
+    // Returning to tab two: the roster must go, whether the tab is told directly or
+    // revalidates when it becomes visible again. Fire the visibility signal too, since a
+    // test browser may not raise it on bringToFront().
+    await second.bringToFront();
+    await second.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(rosterAvatars).toHaveCount(0);
+    await expect(second.getByText(f.owner.fullName)).toHaveCount(0);
+
+    // Reopening the slot must not bring a cached roster back.
+    const slot = second.locator('.slot-grid').getByRole('button', { name: /^10AM/ });
+    if (await slot.count()) await slot.first().click();
+    await expect(rosterAvatars).toHaveCount(0);
+    expect((await outgoing(request, f.member)).find(r => r.id === joinId)?.status).toBe('withdrawn');
+});
+
+test('BACK-10-001: a departure refused after the deadline, with a failed reload, never offers Join (M4)', async ({ page, request }) => {
+    const f = await arrange(request);
+    const joinId = await join(request, f, f.member);
+    await approve(request, f, joinId);
+
+    await logIn(page, f.member);
+    await openBookingDay(page); // the slot is on screen, so its state can be watched
+    const joinButtons = page.getByRole('button', { name: /Join \(Pasalo\)/ });
+    await expect(joinButtons).toHaveCount(0);
+
+    // The server refuses (start time passed) and every availability reload fails after that.
+    await page.route(`**/join-requests/${joinId}/withdraw`, route => route.fulfill({
+        status: 409, contentType: 'application/json',
+        body: JSON.stringify({ error: 'This booking has already started, so you can no longer back out' }),
+    }));
+    await page.route('**/availability**', route => route.abort());
+
+    page.once('dialog', dialog => dialog.accept());
+    const card = myRequests(page).locator('.card').first();
+    await card.getByRole('button', { name: 'Leave game' }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: 'already started' })).toBeVisible();
+    // Membership is unconfirmed: no Join in the grid, and no roster names either.
+    await expect(joinButtons).toHaveCount(0);
+    await expect(page.locator('.accordion-body .avatar')).toHaveCount(0);
+    // The player is still an approved member on the server.
+    expect((await outgoing(request, f.member)).find(r => r.id === joinId)?.status).toBe('approved');
+
+    // Even when the reload keeps failing, a later visibility check must not invent eligibility.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(joinButtons).toHaveCount(0);
+});
+
 test('BACK-08-001: an owner decision made on an older view of a re-requested row is refused with 409 (ARG-02)', async ({ request }) => {
     const f = await arrange(request);
     const joinId = await join(request, f, f.member);

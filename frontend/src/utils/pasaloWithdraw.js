@@ -68,17 +68,36 @@ export function markOutgoingWithdrawn(outgoing, requestId) {
  * (the reload that follows corrects the count). A full booking is never offered
  * Join (ARG-04). `maxPlayers` is the booking capacity.
  */
-export function stripRosterForBooking(slots, bookingId, seatsFreed, maxPlayers) {
+export function stripRosterForBooking(slots, bookingId, seatsFreed, maxPlayers, membershipUnconfirmed = false) {
   return slots.map((s) => {
     if (s.bookingId !== bookingId) return s;
     const playerCount = Math.max(0, (s.playerCount ?? 1) - seatsFreed);
-    return {
-      startHour: s.startHour,
-      status: playerCount >= maxPlayers ? 'mine-join-withdrawn' : 'approved',
-      bookingId: s.bookingId,
-      playerCount,
-    };
+    // M4: while membership is UNCERTAIN (a refused or lost withdrawal whose
+    // reload has not answered) the slot is count-only and NOT actionable. Join
+    // would be wrong: the player may still be an approved member, or the start
+    // time may have passed. Join returns only from a server reply.
+    const status = membershipUnconfirmed
+      ? SLOT_MEMBERSHIP_UNCONFIRMED
+      : (playerCount >= maxPlayers ? 'mine-join-withdrawn' : 'approved');
+    return { startHour: s.startHour, status, bookingId: s.bookingId, playerCount };
   });
+}
+
+/** Slot status while membership is unknown: count only, no click action, no Join. */
+export const SLOT_MEMBERSHIP_UNCONFIRMED = 'membership-unconfirmed';
+
+// M3 (AC-07): other tabs of the same account must drop a cached roster the
+// moment this tab leaves a game. The message carries no names or photos.
+export const MEMBERSHIP_CHANNEL = 'pickle-rick-pasalo-membership';
+
+export function membershipChangeMessage(userId, bookingId) {
+  return { type: 'membership-changed', userId: String(userId ?? ''), bookingId: String(bookingId ?? '') };
+}
+
+/** True only for a well-formed message about THIS account (never another user's). */
+export function isOwnMembershipChange(msg, userId) {
+  return Boolean(msg) && msg.type === 'membership-changed'
+    && userId != null && msg.userId === String(userId) && msg.bookingId !== '';
 }
 
 /**
