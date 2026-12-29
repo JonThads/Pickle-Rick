@@ -321,7 +321,9 @@ test('BACK-07-001: a committed departure whose reply is lost, with a failed relo
     await openBookingDay(page);
     await page.locator('.slot-grid').getByRole('button', { name: /^10AM/ }).click();
     const roster = page.locator('.accordion-body');
-    await expect(roster.getByText(f.owner.fullName)).toBeVisible();
+    // The roster renders avatars (initials when there is no photo), not full names.
+    const ownerInitials = f.owner.fullName.trim().split(/\s+/).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+    await expect(roster.locator('.avatar').filter({ hasText: ownerInitials }).first()).toBeVisible();
 
     // The server commits the withdrawal, but the browser never gets the reply,
     // and every reload afterwards fails too.
@@ -338,7 +340,7 @@ test('BACK-07-001: a committed departure whose reply is lost, with a failed relo
 
     // Uncertain outcome: the roster is gone and stays gone while nothing proves membership.
     await expect(page.getByRole('alert')).toBeVisible();
-    await expect(page.getByText(f.owner.fullName)).toHaveCount(0);
+    await expect(page.locator('.accordion-body .avatar').filter({ hasText: ownerInitials })).toHaveCount(0);
     await expect(page.locator('.accordion-body .avatar')).toHaveCount(0);
     // The server did commit it.
     expect((await outgoing(request, f.member)).find(r => r.id === joinId)?.status).toBe('withdrawn');
