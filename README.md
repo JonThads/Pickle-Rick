@@ -95,6 +95,16 @@ docker compose exec -T postgres psql -U pickle_rick -d pickle_rick -v ON_ERROR_S
 
 Only the `notifications` table and its three indexes are new; every other statement in the file is a no-op on an existing database. Until the table exists, approving a booking, an admin cancelling a player's booking and deleting an admin account fail (the notification write is part of the same transaction), so apply it before running this version. A player cancelling their own booking writes no notification and still works. Notifications are not back-filled for changes made before the upgrade.
 
+### Upgrading an existing database (PR-138 `withdrawn` status)
+
+PR-138 adds `booking_players.withdrawn_at` and allows the status `withdrawn`. Apply it the same way (repository root, stack running). The new statements in `db/schema.sql` only add the column and replace the status CHECK when it lacks `withdrawn`; every row and the `UNIQUE (booking_id, player_id)` constraint are kept, and re-running is safe:
+
+```bash
+docker compose exec -T postgres psql -U pickle_rick -d pickle_rick -v ON_ERROR_STOP=1 < db/schema.sql
+```
+
+Rollback: first decide what to do with any `withdrawn` rows (for example `UPDATE booking_players SET status = 'disapproved' WHERE status = 'withdrawn'`), then `ALTER TABLE booking_players DROP COLUMN withdrawn_at` and restore the old three-value status CHECK.
+
 ## 🔔 In-app notifications (PR-33, FR-13)
 
 Players are told, in the app only (no email or push), when a booking changes without them doing it. Each notification is written in the **same transaction** as the change, so a failed write rolls the change back.
