@@ -281,6 +281,28 @@ async function requestToJoin(req, res, next) {
  * action.
  */
 
+// PR-138 (ARG-04, ARG-06): the optional `requestedAt` a client echoes to say
+// which request generation it was looking at. A row is reused by re-requesting,
+// so the row id alone cannot tell an old request from its replacement.
+// Validated as a STRING in strict ISO-8601 form (with a zone) BEFORE any Date is
+// built, so JavaScript's looser date parsing ("Jan 1 2030", numbers) is never used.
+// Returns { value: Date|null } or { invalid: true }; absent/null means "not sent"
+// (older clients), in which case no generation check is made.
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/;
+function parseRequestedAt(raw) {
+    if (raw === undefined || raw === null) return { value: null };
+    if (typeof raw !== 'string' || !ISO_TIMESTAMP.test(raw)) return { invalid: true };
+    const date = new Date(raw);
+    return Number.isNaN(date.getTime()) ? { invalid: true } : { value: date };
+}
+
+// True when the row's current requested_at differs from the generation the
+// client was shown (compared at millisecond precision, as JSON carries it).
+function isStaleGeneration(expected, joinRequest) {
+    return Boolean(expected)
+        && Math.floor(new Date(joinRequest.requested_at).getTime()) !== expected.getTime();
+}
+
 async function respondToJoinRequest(req, res, next) {
     try {
         const { joinRequestId } = req.params;
@@ -296,13 +318,11 @@ async function respondToJoinRequest(req, res, next) {
         // refused with 409 instead of landing on the new request. Compared at
         // millisecond precision (what JSON/JS Dates carry; PostgreSQL keeps
         // microseconds). Optional for older clients; the dashboard should send it.
-        let expectedRequestedAt = null;
-        if (req.body.requestedAt !== undefined && req.body.requestedAt !== null) {
-            expectedRequestedAt = new Date(req.body.requestedAt);
-            if (typeof req.body.requestedAt !== 'string' || Number.isNaN(expectedRequestedAt.getTime())) {
-                return res.status(400).json({ error: 'requestedAt must be an ISO timestamp' });
-            }
+        const parsed = parseRequestedAt(req.body.requestedAt);
+        if (parsed.invalid) {
+            return res.status(400).json({ error: 'requestedAt must be an ISO timestamp' });
         }
+        const expectedRequestedAt = parsed.value;
 
         // PR-123 / FR-08 / NFR-01: all decisions use the same booking lock
         // and connection, including rejections racing an approval. The owner
@@ -318,8 +338,7 @@ async function respondToJoinRequest(req, res, next) {
                 return { status: 409, body: { error: 'This join request is no longer pending' } };
             }
             // Checked under the locks, so it sees a re-request that just committed.
-            if (expectedRequestedAt
-                && Math.floor(new Date(joinRequest.requested_at).getTime()) !== expectedRequestedAt.getTime()) {
+            if (isStaleGeneration(expectedRequestedAt, joinRequest)) {
                 return { status: 409, body: { error: 'This join request has changed since you loaded it. Refresh and try again' } };
             }
 
@@ -358,6 +377,14 @@ async function withdrawJoinRequest(req, res, next) {
         if (!UUID_PATTERN.test(joinRequestId)) {
             return res.status(400).json({ error: 'Invalid join request id' });
         }
+        // PR-138 (ARG-04): the dashboard sends the `requested_at` of the request
+        // it showed. After re-requesting, a stale tab's confirmation no longer
+        // matches and is refused with 409 instead of hitting the new request.
+        const parsed = parseRequestedAt(req.body && req.body.requestedAt);
+        if (parsed.invalid) {
+            return res.status(400).json({ error: 'requestedAt must be an ISO timestamp' });
+        }
+        const expectedRequestedAt = parsed.value;
         const outcome = await Booking.withLockedJoinRequest(joinRequestId, async ({ client, booking, joinRequest }) => {
             if (!booking || !joinRequest) {
                 return { status: 404, body: { error: 'Join request not found' } };
@@ -367,6 +394,10 @@ async function withdrawJoinRequest(req, res, next) {
             // somehow holds on their own booking is not theirs to withdraw.
             if (joinRequest.player_id !== req.user.id || booking.booked_by === req.user.id) {
                 return { status: 403, body: { error: 'You do not have permission to withdraw this join request' } };
+            }
+            // Checked under the locks, so it sees a re-request that just committed.
+            if (isStaleGeneration(expectedRequestedAt, joinRequest)) {
+                return { status: 409, body: { error: 'This join request has changed since you loaded it. Refresh and try again' } };
             }
             if (booking.status !== 'approved') {
                 return { status: 409, body: { error: 'This booking is not open for changes to join requests' } };

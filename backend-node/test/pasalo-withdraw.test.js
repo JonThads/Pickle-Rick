@@ -116,6 +116,20 @@ test('ARG-02: a delayed decision on the old request cannot hit the re-request', 
     assert.equal((await api(`/bookings/join-requests/${request.id}`, owner, 'PATCH', { approve: true, requestedAt: fresh })).status, 200);
 });
 
+test('ARG-04: a stale withdrawal cannot cancel a newer approved request', async () => {
+    const { booking, request } = await fixture();
+    const shown = (await row(request.id)).requested_at.toISOString(); // pending request the stale tab showed
+    assert.equal((await withdraw(request)).status, 200);
+    assert.equal((await api(`/bookings/${booking.id}/join`, p1, 'POST')).status, 201);
+    assert.equal((await decide(request)).status, 200); // owner approves the re-request
+    const stale = await api(`/bookings/join-requests/${request.id}/withdraw`, p1, 'PATCH', { requestedAt: shown });
+    assert.equal(stale.status, 409);
+    assert.equal((await row(request.id)).status, 'approved', 'new membership untouched');
+    assert.equal((await api(`/bookings/join-requests/${request.id}/withdraw`, p1, 'PATCH', { requestedAt: 'yesterday' })).status, 400);
+    const fresh = (await row(request.id)).requested_at.toISOString();
+    assert.equal((await api(`/bookings/join-requests/${request.id}/withdraw`, p1, 'PATCH', { requestedAt: fresh })).status, 200);
+});
+
 test('ARG-03: malformed ids are 400 and never reach PostgreSQL', async () => {
     assert.equal((await api('/bookings/join-requests/not-a-uuid/withdraw', p1, 'PATCH')).status, 400);
     assert.equal((await api('/bookings/join-requests/not-a-uuid', owner, 'PATCH', { approve: true })).status, 400);

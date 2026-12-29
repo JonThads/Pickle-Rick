@@ -160,6 +160,32 @@ test('ARG-03: malformed ids get 400 before any lock or query, on every join-requ
     assert.equal(locked, 0, 'no lock or query for a malformed id');
 });
 
+test('ARG-04/ARG-06: a withdrawal made on an older request generation is refused with 409; bad timestamps are 400', async () => {
+    const shown = '2030-01-01T10:00:00.123Z'; // the request the stale tab displayed
+    // Withdrawn and re-requested (and approved) since: same row id, new requested_at.
+    state.request = { id: R1, player_id: ME, status: 'approved', requested_at: new Date('2030-01-01T12:00:00.456Z') };
+    const send = async (body) => {
+        let out;
+        const res = { status(code) { out = { status: code }; return { json: b => { out.body = b; } }; } };
+        await controller.withdrawJoinRequest({ params: { joinRequestId: R1 }, body, user: { id: ME } }, res, e => { throw e; });
+        return out;
+    };
+    for (let i = 0; i < 2; i++) { // repeated use, same answer, nothing changed
+        assert.equal((await send({ requestedAt: shown })).status, 409, 'stale withdrawal');
+    }
+    assert.deepEqual(calls, []);
+    assert.equal(state.request.status, 'approved', 'newer approval untouched');
+
+    for (const bad of ['yesterday', 'Jan 1 2030', '2030-01-01', '1893499200000', 12345, {}, []]) {
+        assert.equal((await send({ requestedAt: bad })).status, 400, String(bad));
+    }
+    assert.deepEqual(calls, [], 'invalid input never reaches the model');
+
+    // The current generation succeeds (also with a microsecond fraction).
+    assert.equal((await send({ requestedAt: '2030-01-01T12:00:00.456789Z' })).status, 200);
+    assert.deepEqual(calls, ['withdraw']);
+});
+
 test('ARG-02: an owner decision made on an older request generation is refused with 409', async () => {
     const shown = '2030-01-01T10:00:00.123Z'; // what the owner's dashboard loaded
     // The row has since been withdrawn and re-requested (new requested_at).
@@ -182,5 +208,9 @@ test('ARG-02: an owner decision made on an older request generation is refused w
     // Garbage is a 400, not a 500 or a silent pass.
     for (const bad of ['yesterday', 12345, {}]) {
         assert.equal((await decide({ approve: true, requestedAt: bad })).status, 400, String(bad));
+    }
+    // ARG-06: only strict ISO timestamps, not anything Date can parse.
+    for (const bad of ['Jan 1 2030', '2030-01-01', '1893499200000']) {
+        assert.equal((await decide({ approve: true, requestedAt: bad })).status, 400, bad);
     }
 });

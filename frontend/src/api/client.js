@@ -105,8 +105,13 @@ export const api = {
       body: requestedAt ? { approve, requestedAt } : { approve },
     }),
   // PR-138: requester backs out of a pending request or leaves an approved game.
-  withdrawJoinRequest: (joinRequestId) =>
-    request(`/api/bookings/join-requests/${joinRequestId}/withdraw`, { method: 'PATCH' }),
+  // ARG-04: `requestedAt` binds the withdrawal to the request the player was
+  // shown; the server answers 409 if the row was re-requested since.
+  withdrawJoinRequest: (joinRequestId, requestedAt) =>
+    request(`/api/bookings/join-requests/${joinRequestId}/withdraw`, {
+      method: 'PATCH',
+      body: requestedAt ? { requestedAt } : undefined,
+    }),
   listIncomingJoinRequests: () => request('/api/bookings/join-requests/incoming'),
   listOutgoingJoinRequests: () => request('/api/bookings/join-requests/outgoing'),
 

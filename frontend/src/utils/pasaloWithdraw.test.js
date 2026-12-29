@@ -73,8 +73,11 @@ test('repeated calls give the same answer; confirmation names the court and date
 // --- Review fixes: ARG-01 (privacy after a lost reply) and QA M1 (stale row) ---
 
 test('ARG-01: only a 4xx answer proves nothing was committed', () => {
-  assert.equal(isOutcomeUncertain(Object.assign(new Error('x'), { status: 409 })), false);
   assert.equal(isOutcomeUncertain(Object.assign(new Error('x'), { status: 403 })), false);
+  assert.equal(isOutcomeUncertain(Object.assign(new Error('x'), { status: 400 })), false);
+  // ARG-05: 409 (already withdrawn elsewhere / request changed) and 404 are uncertain.
+  assert.equal(isOutcomeUncertain(Object.assign(new Error('x'), { status: 409 })), true);
+  assert.equal(isOutcomeUncertain(Object.assign(new Error('x'), { status: 404 })), true);
   assert.equal(isOutcomeUncertain(Object.assign(new Error('x'), { status: 500 })), true);
   assert.equal(isOutcomeUncertain(new TypeError('Failed to fetch')), true); // lost reply
   assert.equal(isOutcomeUncertain(undefined), true);
@@ -109,4 +112,12 @@ test('M1: a confirmed withdrawal shows withdrawn with no button, even if the rel
   assert.equal(next[1].status, 'pending');
   assert.equal(list[0].status, 'approved'); // input not mutated
   assert.deepEqual(markOutgoingWithdrawn(next, 'r1'), next); // repeat is harmless
+});
+
+test('ARG-05: duplicate withdrawal (409) + failed reload leaves a count-only slot', () => {
+  const err = Object.assign(new Error('already withdrawn'), { status: 409 });
+  assert.equal(isOutcomeUncertain(err), true); // the handler strips the roster
+  const [s] = stripRosterForBooking([rosterSlot], 'b1', 0, 8);
+  assert.deepEqual(Object.keys(s).sort(), ['bookingId', 'playerCount', 'startHour', 'status']);
+  assert.equal(s.playerCount, 5); // no seat change; the reload corrects it
 });

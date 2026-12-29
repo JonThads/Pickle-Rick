@@ -439,7 +439,7 @@ export default function PlayerDashboard() {
     setError(null);
     const ctx = captureActionContext();
     try {
-      await api.withdrawJoinRequest(req.id);
+      await api.withdrawJoinRequest(req.id, req.requested_at);
       if (accountGate.isCurrent(ctx.account)) {
         // Privacy (AC-07, QA M6): any availability reply still in flight was
         // asked for while this player was a member and may carry names and

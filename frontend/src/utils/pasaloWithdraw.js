@@ -44,8 +44,12 @@ export function hasStarted(req, now = new Date()) {
  * the departure, so the outcome is UNCERTAIN and the roster must be hidden.
  */
 export function isOutcomeUncertain(err) {
+  // ARG-05: only 400 (malformed) and 403 (not the requester) say nothing about
+  // membership. A 404/409 can mean the request was already withdrawn in another
+  // tab or changed since it was loaded, so the roster must stay hidden until an
+  // availability reply confirms this player is still a member.
   const status = err?.status;
-  return !(Number.isInteger(status) && status >= 400 && status < 500);
+  return !(status === 400 || status === 403);
 }
 
 /**
