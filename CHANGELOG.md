@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### CI
+
+- The Playwright browser install retries stalled Ubuntu package downloads and stops after 10 minutes, after a stalled mirror ran a `main` job past its 20-minute limit.
+
 _History backfilled from Git through `1a5c86e`; subsequent completed changes accumulate here until the next tagged release._
 
 ### Added

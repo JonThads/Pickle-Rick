@@ -106,8 +106,13 @@ jobs:
         run: npm ci
 
       - name: Install Playwright browsers
+        # A stalled Ubuntu mirror once held this step until the job timed out.
+        # apt drops a silent connection after 30s and retries; the step fails at 10 minutes.
+        timeout-minutes: 10
         working-directory: testing/playwright
-        run: npx playwright install --with-deps chromium firefox webkit
+        run: |
+          echo 'Acquire::Retries "3"; Acquire::http::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/80-retries
+          npx playwright install --with-deps chromium firefox webkit
 
       - name: Check Playwright account ownership safeguards
         working-directory: testing/playwright
