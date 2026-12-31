@@ -90,7 +90,9 @@ after(async () => {
 test('authentication and roles on every endpoint', async () => {
     const id = randomUUID();
     for (const [path, method] of [['/orders/mine', 'GET'], [`/courts/${court.id}/orders`, 'GET'], [`/orders/${id}/status`, 'PATCH']]) {
-        assert.equal((await api(path, null, method, { status: 'picked_up' })).status, 401, `${method} ${path} unauthenticated`);
+        // fetch rejects a body on GET, so only the PATCH carries one.
+        const body = method === 'PATCH' ? { status: 'picked_up' } : undefined;
+        assert.equal((await api(path, null, method, body)).status, 401, `${method} ${path} unauthenticated`);
     }
     assert.equal((await api('/orders/mine', admin)).status, 403, 'admin cannot use /mine');
     assert.equal((await api(`/courts/${court.id}/orders`, player)).status, 403);
