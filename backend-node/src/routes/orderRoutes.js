@@ -12,13 +12,15 @@ router.post('/orders', requireAuth, requireRole('player'), orderController.check
 
 // A body that is not valid JSON fails in the global parser, before the route
 // above runs. This keeps the promised order: 401, then 403, then 400.
-router.use('/orders', (parseError, req, res, next) => {
+// app.js mounts this itself: Express skips a whole router once an error is
+// pending, so an error handler inside it would never run.
+function checkoutParseError(parseError, req, res, next) {
   if (req.method !== 'POST' || req.path !== '/') return next(parseError);
   return requireAuth(req, res, (authError) => {
     if (authError) return next(authError);
     return requireRole('player')(req, res, () => next(parseError));
   });
-});
+}
 
 // BR-07 / FR-05: a player's own order history.
 router.get('/orders/mine', requireAuth, requireRole('player'), orderController.listMyOrders);
@@ -30,3 +32,4 @@ router.get('/courts/:courtId/orders', requireAuth, requireRole('admin'), orderCo
 router.patch('/orders/:id/status', requireAuth, requireRole('admin'), orderController.updateOrderStatus);
 
 module.exports = router;
+module.exports.checkoutParseError = checkoutParseError;

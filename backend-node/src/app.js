@@ -51,6 +51,8 @@ app.use('/api/notifications', notificationRoutes); // PR-33 / FR-13
 app.use('/api/courts/:courtId/items', itemRoutes);
 app.use('/api', orderRoutes); // PR-19 / BR-07, FR-05: /orders/mine, /courts/:courtId/orders, /orders/:id/status
 
+app.use('/api/orders', orderRoutes.checkoutParseError); // PR-20: 401/403 before 400
+
 // 404 handler for any route that didn't match above.
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 
