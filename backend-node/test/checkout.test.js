@@ -118,6 +118,83 @@ test('refusals change nothing', async () => {
     assert.equal(await stock(item), 2);
 });
 
+test('a malformed body is still answered 401, then 403, then 400', async () => {
+    const send = async (actor) => (await fetch(`${base}/api/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(actor ? { Authorization: `Bearer ${actor.token}` } : {}) },
+        body: '{',
+    })).status;
+    assert.equal(await send(null), 401);
+    assert.equal(await send(admin), 403);
+    assert.equal(await send(player), 400);
+});
+
+// A temporary trigger makes the second stock update fail, after the header, the
+// first line and the first decrement have already been written.
+test('a failure part-way through changes nothing, and the same key can retry', async () => {
+    const items = [await makeItem(5), await makeItem(5)].sort((x, y) => (x.id < y.id ? -1 : 1));
+    const key = randomUUID();
+    const count = async () => (await api('/orders/mine', player)).body.orders.length;
+    const before = await count();
+    await pool.query(`CREATE OR REPLACE FUNCTION pr20_fail() RETURNS trigger AS
+        $$ BEGIN RAISE EXCEPTION 'pr20 forced failure'; END $$ LANGUAGE plpgsql`);
+    try {
+        await pool.query(`CREATE TRIGGER pr20_fail BEFORE UPDATE ON items
+            FOR EACH ROW WHEN (OLD.id = '${items[1].id}') EXECUTE FUNCTION pr20_fail()`);
+        assert.equal((await buy(player, [[items[0], 1], [items[1], 1]], { key })).status, 500);
+        assert.equal(await stock(items[0]), 5);
+        assert.equal(await stock(items[1]), 5);
+        assert.equal(await count(), before);
+    } finally {
+        await pool.query('DROP TRIGGER IF EXISTS pr20_fail ON items');
+        await pool.query('DROP FUNCTION IF EXISTS pr20_fail()');
+    }
+    assert.equal((await buy(player, [[items[0], 1], [items[1], 1]], { key })).status, 201);
+});
+
+test('account deletion racing checkout ends as if one ran first', async () => {
+    for (let round = 0; round < 5; round += 1) {
+        const leaver = await register('player');
+        const item = await makeItem(3);
+        const [bought, deleted] = await Promise.all([
+            buy(leaver, [[item, 1]]),
+            api('/auth/me', leaver, 'DELETE', { password }),
+        ]);
+        assert.equal(deleted.status, 200);
+        assert.ok([201, 401].includes(bought.status), `checkout answered ${bought.status}`);
+        if (bought.status === 201) assert.equal(bought.body.order.order_items.length, 1);
+        assert.equal(await stock(item), 3);
+    }
+});
+
+test('account deletion racing pickup returns stock only if pickup lost', async () => {
+    for (let round = 0; round < 5; round += 1) {
+        const leaver = await register('player');
+        const item = await makeItem(3);
+        const order = (await buy(leaver, [[item, 1]])).body.order;
+        const [picked, deleted] = await Promise.all([
+            api(`/orders/${order.id}/status`, admin, 'PATCH', { status: 'picked_up' }),
+            api('/auth/me', leaver, 'DELETE', { password }),
+        ]);
+        assert.equal(deleted.status, 200);
+        assert.ok([200, 404, 409].includes(picked.status), `pickup answered ${picked.status}`);
+        if (picked.status === 200) assert.equal(picked.body.order.status, 'picked_up');
+        assert.equal(await stock(item), picked.status === 200 ? 2 : 3);
+    }
+});
+
+test('deletion that would overflow stock is refused and changes nothing', async () => {
+    const leaver = await register('player');
+    const item = await makeItem(2);
+    const order = (await buy(leaver, [[item, 1]])).body.order;
+    await pool.query('UPDATE items SET quantity = 2147483647 WHERE id = $1', [item.id]);
+    assert.equal((await api('/auth/me', leaver, 'DELETE', { password })).status, 409);
+    assert.equal(await stock(item), 2147483647);
+    assert.equal((await api('/orders/mine', leaver)).body.orders[0].id, order.id);
+    // Lets the clean-up delete this account.
+    await pool.query('UPDATE items SET quantity = 0 WHERE id = $1', [item.id]);
+});
+
 test('an ordered item cannot be deleted', async () => {
     const item = await makeItem(2);
     assert.equal((await buy(player, [[item, 1]])).status, 201);

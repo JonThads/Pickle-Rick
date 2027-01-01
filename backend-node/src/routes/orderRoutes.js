@@ -10,6 +10,16 @@ const router = express.Router();
 // PR-20: checkout - a player turns their cart into an order.
 router.post('/orders', requireAuth, requireRole('player'), orderController.checkoutOrder);
 
+// A body that is not valid JSON fails in the global parser, before the route
+// above runs. This keeps the promised order: 401, then 403, then 400.
+router.use('/orders', (parseError, req, res, next) => {
+  if (req.method !== 'POST' || req.path !== '/') return next(parseError);
+  return requireAuth(req, res, (authError) => {
+    if (authError) return next(authError);
+    return requireRole('player')(req, res, () => next(parseError));
+  });
+});
+
 // BR-07 / FR-05: a player's own order history.
 router.get('/orders/mine', requireAuth, requireRole('player'), orderController.listMyOrders);
 

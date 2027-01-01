@@ -80,9 +80,9 @@ async function findOrdersByCourt(courtId) {
   return result.rows;
 }
 
-/** One order in the admin shape, or null. */
-async function findOrderById(id) {
-  const result = await pool.query(`${ADMIN_SHAPE} WHERE o.id = $1`, [id]);
+/** One order in the admin shape, or null. `db` lets a transaction read its own row. */
+async function findOrderById(id, db = pool) {
+  const result = await db.query(`${ADMIN_SHAPE} WHERE o.id = $1`, [id]);
   return result.rows[0] || null;
 }
 
@@ -91,26 +91,37 @@ async function findOrderById(id) {
  * status and court, so the check and the write are one statement: when two
  * pickups race, PostgreSQL makes the second wait for the first's row lock,
  * re-evaluates `status = 'placed'` on the new row version, and updates
- * nothing. Returns the updated order (admin shape, read after the update so it
- * is never stale), or null when no row was changed.
+ * nothing. Returns the updated order (admin shape), or null when no row was
+ * changed.
+ *
+ * The reply is read before COMMIT (PR-20): the updated row stays locked until
+ * then, so the player deleting their account cannot remove it in between.
  */
 async function markPickedUp(id, courtId) {
-  const updated = await pool.query(
-    `UPDATE orders SET status = 'picked_up'
-     WHERE id = $1 AND court_id = $2 AND status = 'placed'
-     RETURNING id`,
-    [id, courtId]
-  );
-  if (updated.rowCount === 0) return null;
-  // picked_up is final (no endpoint can change it), so this read cannot see a
-  // different status than the one just written.
-  return findOrderById(id);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const updated = await client.query(
+      `UPDATE orders SET status = 'picked_up'
+       WHERE id = $1 AND court_id = $2 AND status = 'placed'
+       RETURNING id`,
+      [id, courtId]
+    );
+    const order = updated.rowCount > 0 ? await findOrderById(id, client) : null;
+    await client.query('COMMIT');
+    return order;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-/** One order in the player shape (no player_name), or null. */
-async function findPlayerOrderById(id) {
-  const result = await pool.query(`${PLAYER_SHAPE} WHERE o.id = $1`, [id]);
-  return result.rows[0] || null;
+// The checkout reply (player shape: no player_name).
+async function readPlayerOrder(client, id) {
+  const result = await client.query(`${PLAYER_SHAPE} WHERE o.id = $1`, [id]);
+  return result.rows[0];
 }
 
 // True when a stored order is the same cart, whatever the line order.
@@ -126,8 +137,9 @@ async function isSameCart(client, order, courtId, lines) {
 
 /**
  * PR-20: checkout in one transaction. `lines` = [{ itemId, quantity }] with
- * lowercase, distinct ids. Returns { outcome, orderId?, item? }; only the
- * 'created' outcome writes anything.
+ * lowercase, distinct ids. Returns { outcome, order?, item? }; only the
+ * 'created' outcome writes anything. The order is read before the transaction
+ * ends, while the account lock still stops it from being deleted.
  *
  * Lock order is account, court, items (by id). Account deletion takes the same
  * order, so the two wait for each other instead of deadlocking.
@@ -154,7 +166,8 @@ async function checkout({ playerId, courtId, checkoutKey, lines }) {
     );
     if (previous.rowCount > 0) {
       const same = await isSameCart(client, previous.rows[0], courtId, lines);
-      return await stop({ outcome: same ? 'replayed' : 'key-reused', orderId: previous.rows[0].id });
+      if (!same) return await stop({ outcome: 'key-reused' });
+      return await stop({ outcome: 'replayed', order: await readPlayerOrder(client, previous.rows[0].id) });
     }
 
     const court = await client.query('SELECT id FROM courts WHERE id = $1 FOR KEY SHARE', [courtId]);
@@ -189,8 +202,9 @@ async function checkout({ playerId, courtId, checkoutKey, lines }) {
       await client.query('UPDATE items SET quantity = quantity - $2 WHERE id = $1', [item.id, wanted.get(item.id)]);
     }
 
+    const created = await readPlayerOrder(client, orderId);
     await client.query('COMMIT');
-    return { outcome: 'created', orderId };
+    return { outcome: 'created', order: created };
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -203,7 +217,6 @@ module.exports = {
   findOrdersByPlayer,
   findOrdersByCourt,
   findOrderById,
-  findPlayerOrderById,
   markPickedUp,
   checkout,
 };

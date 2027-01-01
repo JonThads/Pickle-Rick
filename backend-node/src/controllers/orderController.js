@@ -74,8 +74,7 @@ async function checkoutOrder(req, res, next) {
       return res.status(status).json({ error });
     }
 
-    const order = await Order.findPlayerOrderById(result.orderId);
-    res.status(result.outcome === 'created' ? 201 : 200).json({ order });
+    res.status(result.outcome === 'created' ? 201 : 200).json({ order: result.order });
   } catch (error) {
     next(error);
   }
