@@ -199,6 +199,11 @@ async function deleteMe(req, res, next) {
             deleted,
         });
     } catch (err) {
+        // PR-20: returning stock would overflow the quantity column. The
+        // transaction rolled back, so nothing was deleted.
+        if (err.code === '22003') {
+            return res.status(409).json({ error: 'Stock from your uncollected orders cannot be returned; ask the court admin to lower the item quantity' });
+        }
         next(err);
     }
 }

@@ -180,6 +180,32 @@ async function deleteUserOnce(id, { now = null } = {}) {
         // exist. Any failure throws and rolls the whole deletion back.
         const notified = await Notification.notifyOwnersOfDeletedAdminCourts(client, id, { now });
 
+        // PR-20: give back the stock of this player's uncollected orders. Lock
+        // order is account, courts, orders, items - the same as checkout - so
+        // the two cannot deadlock. FOR UPDATE on the orders also settles a race
+        // with pickup: a picked_up order is not restocked.
+        const uncollected = await client.query(
+            `SELECT id FROM orders WHERE player_id = $1 AND status = 'placed' FOR UPDATE`,
+            [id]
+        );
+        await client.query(`SELECT id FROM orders WHERE court_id IN (${ownedCourts}) FOR UPDATE`, [id]);
+        const orderIds = uncollected.rows.map(row => row.id);
+        await client.query(
+            `SELECT id FROM items
+              WHERE court_id IN (${ownedCourts})
+                 OR id IN (SELECT item_id FROM order_items WHERE order_id = ANY($2::uuid[]))
+              ORDER BY id FOR UPDATE`,
+            [id, orderIds]
+        );
+        await client.query(
+            `UPDATE items i SET quantity = i.quantity + sold.quantity
+               FROM (SELECT item_id, SUM(quantity) AS quantity
+                       FROM order_items WHERE order_id = ANY($1::uuid[])
+                      GROUP BY item_id) sold
+              WHERE i.id = sold.item_id`,
+            [orderIds]
+        );
+
         // Delete child tables before their parents, deepest first.
         const orderItems = await client.query(
             `DELETE FROM order_items

@@ -100,6 +100,11 @@ async function deleteItem(req, res, next) {
     await Item.deleteItem(itemId);
     res.status(204).send();
   } catch (error) {
+    // PR-20: order_items.item_id is ON DELETE RESTRICT. Relying on the key,
+    // not on a prior lookup, also covers an order placed at this very moment.
+    if (error.code === '23503') {
+      return res.status(409).json({ error: 'This item has been ordered and cannot be deleted; set its quantity to 0' });
+    }
     next(error);
   }
 }
