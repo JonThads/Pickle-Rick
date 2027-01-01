@@ -137,6 +137,9 @@ function runStatement(sql, params, state) {
         state.users = state.users.filter((u) => u !== params[0]);
         return { rows: known ? [{ id: params[0] }] : [], rowCount: known ? 1 : 0 };
     }
+    // PR-20: account deletion locks orders and items and returns stock. This
+    // fake holds no orders; checkout.test.js covers that against PostgreSQL.
+    if (/^\s*SELECT id FROM (orders|items)\b/.test(sql) || /^\s*UPDATE items/.test(sql)) return { rows: [], rowCount: 0 };
     if (/^\s*DELETE FROM/.test(sql)) return { rows: [], rowCount: 0 }; // order_items, orders, booking_players, items
     if (/UPDATE notifications SET is_read = TRUE\s+WHERE id/.test(sql)) {
         const hit = state.notifications.filter((n) => n.id === params[0] && n.recipient_id === params[1]);

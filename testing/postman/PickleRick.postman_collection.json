@@ -9512,6 +9512,240 @@
               }
             }
           ]
+        },
+        {
+          "name": "Checkout - Unauthenticated",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{unknownUuid}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/orders",
+            "description": "PR-20 / BR-07, FR-05. Creates nothing; success and races are in backend-node/test/checkout.test.js.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"courtId\": \"{{unknownUuid}}\",\n  \"items\": [\n    {\n      \"itemId\": \"{{unknownUuid}}\",\n      \"quantity\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-20 / FR-05",
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Checkout - Admin Forbidden",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{unknownUuid}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/orders",
+            "description": "PR-20 / BR-07, FR-05. Creates nothing; success and races are in backend-node/test/checkout.test.js.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"courtId\": \"{{unknownUuid}}\",\n  \"items\": [\n    {\n      \"itemId\": \"{{unknownUuid}}\",\n      \"quantity\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-20 / FR-05",
+                  "pm.test('status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Checkout - Missing Key",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/orders",
+            "description": "PR-20 / BR-07, FR-05. Creates nothing; success and races are in backend-node/test/checkout.test.js.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"courtId\": \"{{unknownUuid}}\",\n  \"items\": [\n    {\n      \"itemId\": \"{{unknownUuid}}\",\n      \"quantity\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-20 / FR-05",
+                  "pm.test('status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Checkout - Unknown Court",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{unknownUuid}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/orders",
+            "description": "PR-20 / BR-07, FR-05. Creates nothing; success and races are in backend-node/test/checkout.test.js.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"courtId\": \"{{unknownUuid}}\",\n  \"items\": [\n    {\n      \"itemId\": \"{{unknownUuid}}\",\n      \"quantity\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-20 / FR-05",
+                  "pm.test('status 404', () => pm.response.to.have.status(404));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
         }
       ]
     },

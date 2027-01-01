@@ -4,8 +4,8 @@
 // BR-07 / FR-05 / NFR-02. Lists orders and lets the court's admin mark one as
 // picked up. CEO rules (docs/decisions/2026-12-31-PR-18-cart-state-model.md):
 // no payment is taken or recorded, only the court admin changes an order, and
-// a picked_up order is final. Checkout is PR-20 and cancellation PR-23, so the
-// only transition here is placed -> picked_up.
+// a picked_up order is final. Checkout (PR-20) creates orders; cancellation is
+// PR-23, so the only transition here is placed -> picked_up.
 
 const Order = require('../models/Order');
 const { loadOwnedCourtOr403 } = require('../utils/courtOwnership');
@@ -13,6 +13,72 @@ const { loadOwnedCourtOr403 } = require('../utils/courtOwnership');
 // Malformed ids are rejected here with 400; otherwise PostgreSQL raises
 // "invalid input syntax for type uuid" and the client sees a 500.
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const MAX_QUANTITY = 2147483647; // largest PostgreSQL INTEGER
+
+// Returns the lines with lowercase ids, or null when the cart is invalid.
+function readCart(items) {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  const lines = [];
+  for (const line of items) {
+    const { itemId, quantity } = line || {};
+    if (typeof itemId !== 'string' || !UUID_PATTERN.test(itemId)) return null;
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) return null;
+    lines.push({ itemId: itemId.toLowerCase(), quantity });
+  }
+  // The same item twice is refused, not added up: it means a client bug.
+  return new Set(lines.map(l => l.itemId)).size === lines.length ? lines : null;
+}
+
+const REFUSALS = {
+  'no-account': [401, 'Account no longer exists'],
+  'key-reused': [409, 'This Idempotency-Key was already used for a different cart'],
+  'unknown-court': [404, 'Court not found'],
+  'unknown-item': [404, 'Item not found'],
+  'wrong-court': [400, 'Every item must belong to the selected court'],
+};
+
+/**
+ * POST /api/orders  (player only)
+ * Header: Idempotency-Key: <uuid>. Body: { courtId, items: [{ itemId, quantity }] }.
+ * Anything else in the body (prices, player ids, totals) is ignored.
+ * 201 for a new order, 200 when the same checkout is sent again.
+ */
+async function checkoutOrder(req, res, next) {
+  try {
+    const checkoutKey = req.get('Idempotency-Key');
+    if (!checkoutKey || !UUID_PATTERN.test(checkoutKey)) {
+      return res.status(400).json({ error: 'Idempotency-Key header must be a UUID' });
+    }
+    const { courtId, items } = req.body || {};
+    if (typeof courtId !== 'string' || !UUID_PATTERN.test(courtId)) {
+      return res.status(400).json({ error: 'courtId must be a valid UUID' });
+    }
+    const lines = readCart(items);
+    if (!lines) {
+      return res.status(400).json({ error: 'items must list distinct itemId values, each with a positive whole quantity' });
+    }
+
+    const result = await Order.checkout({
+      playerId: req.user.id,
+      courtId: courtId.toLowerCase(),
+      checkoutKey,
+      lines,
+    });
+
+    if (result.outcome === 'out-of-stock') {
+      return res.status(409).json({ error: `Not enough stock of ${result.item}` });
+    }
+    if (REFUSALS[result.outcome]) {
+      const [status, error] = REFUSALS[result.outcome];
+      return res.status(status).json({ error });
+    }
+
+    res.status(result.outcome === 'created' ? 201 : 200).json({ order: result.order });
+  } catch (error) {
+    next(error);
+  }
+}
 
 /**
  * GET /api/orders/mine  (player only - role enforced in the route)
@@ -83,6 +149,11 @@ async function updateOrderStatus(req, res, next) {
 
     const updated = await Order.markPickedUp(order.id, court.id);
     if (!updated) {
+      // PR-20: an account deletion may have removed the order since the read
+      // above; answer as if the deletion had run first.
+      if (!(await Order.findOrderById(order.id))) {
+        return res.status(404).json({ error: 'Order not found' });
+      }
       // Lost a race with another pickup (or a later cancellation).
       return res.status(409).json({ error: 'Order is no longer placed' });
     }
@@ -92,4 +163,4 @@ async function updateOrderStatus(req, res, next) {
   }
 }
 
-module.exports = { listMyOrders, listCourtOrders, updateOrderStatus };
+module.exports = { checkoutOrder, listMyOrders, listCourtOrders, updateOrderStatus };
