@@ -149,6 +149,11 @@ async function updateOrderStatus(req, res, next) {
 
     const updated = await Order.markPickedUp(order.id, court.id);
     if (!updated) {
+      // PR-20: an account deletion may have removed the order since the read
+      // above; answer as if the deletion had run first.
+      if (!(await Order.findOrderById(order.id))) {
+        return res.status(404).json({ error: 'Order not found' });
+      }
       // Lost a race with another pickup (or a later cancellation).
       return res.status(409).json({ error: 'Order is no longer placed' });
     }

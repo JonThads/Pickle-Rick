@@ -160,8 +160,10 @@ async function checkout({ playerId, courtId, checkoutKey, lines }) {
     if (player.rowCount === 0) return await stop({ outcome: 'no-account' });
 
     // A repeat is answered before stock is looked at: it buys nothing new.
+    // FOR SHARE: the court's admin deleting their account removes this order,
+    // and must wait until the reply has been read.
     const previous = await client.query(
-      'SELECT id, court_id FROM orders WHERE player_id = $1 AND checkout_key = $2',
+      'SELECT id, court_id FROM orders WHERE player_id = $1 AND checkout_key = $2 FOR SHARE',
       [playerId, checkoutKey]
     );
     if (previous.rowCount > 0) {

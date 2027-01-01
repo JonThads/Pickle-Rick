@@ -177,9 +177,30 @@ test('account deletion racing pickup returns stock only if pickup lost', async (
             api('/auth/me', leaver, 'DELETE', { password }),
         ]);
         assert.equal(deleted.status, 200);
-        assert.ok([200, 404, 409].includes(picked.status), `pickup answered ${picked.status}`);
+        assert.ok([200, 404].includes(picked.status), `pickup answered ${picked.status}`);
         if (picked.status === 200) assert.equal(picked.body.order.status, 'picked_up');
         assert.equal(await stock(item), picked.status === 200 ? 2 : 3);
+    }
+});
+
+test('a repeated checkout racing the court admin deletion is whole or gone', async () => {
+    for (let round = 0; round < 3; round += 1) {
+        const owner = await register('admin');
+        const made = await api('/courts', owner, 'POST', {
+            name: `PR-20 ${randomUUID()}`, address: 'Test only', location: 'Davao', hourlyRatePhp: 300, approvalType: 'auto',
+        });
+        const courtId = made.body.court.id;
+        courtIds.push(courtId);
+        const item = (await api(`/courts/${courtId}/items`, owner, 'POST', { name: 'Ball', pricePhp: 50, quantity: 2 })).body.item;
+        const key = randomUUID();
+        assert.equal((await buy(player, [[item, 1]], { key, courtId })).status, 201);
+        const [again, deleted] = await Promise.all([
+            buy(player, [[item, 1]], { key, courtId }),
+            api('/auth/me', owner, 'DELETE', { password }),
+        ]);
+        assert.equal(deleted.status, 200);
+        assert.ok([200, 404].includes(again.status), `replay answered ${again.status}`);
+        if (again.status === 200) assert.equal(again.body.order.order_items.length, 1);
     }
 });
 
