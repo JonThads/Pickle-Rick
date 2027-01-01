@@ -3,9 +3,9 @@
 // =============================================================================
 // Shop orders (BR-07, FR-05): the `orders` header plus its `order_items` lines.
 // SQL only - every rule (who may see or change what, which status moves are
-// allowed) lives in controllers/orderController.js. Checkout (creating orders)
-// is PR-20 and cancellation is PR-23, so this model only reads orders and
-// performs the one placed -> picked_up update.
+// allowed) lives in controllers/orderController.js. This model reads orders,
+// creates them at checkout (PR-20) and performs the one placed -> picked_up
+// update. Cancellation is PR-23.
 
 const pool = require('../config/db');
 
@@ -107,4 +107,103 @@ async function markPickedUp(id, courtId) {
   return findOrderById(id);
 }
 
-module.exports = { findOrdersByPlayer, findOrdersByCourt, findOrderById, markPickedUp };
+/** One order in the player shape (no player_name), or null. */
+async function findPlayerOrderById(id) {
+  const result = await pool.query(`${PLAYER_SHAPE} WHERE o.id = $1`, [id]);
+  return result.rows[0] || null;
+}
+
+// True when a stored order is the same cart, whatever the line order.
+async function isSameCart(client, order, courtId, lines) {
+  if (order.court_id !== courtId) return false;
+  const { rows } = await client.query(
+    'SELECT item_id, quantity FROM order_items WHERE order_id = $1',
+    [order.id]
+  );
+  const wanted = new Map(lines.map(l => [l.itemId, l.quantity]));
+  return rows.length === wanted.size && rows.every(r => wanted.get(r.item_id) === r.quantity);
+}
+
+/**
+ * PR-20: checkout in one transaction. `lines` = [{ itemId, quantity }] with
+ * lowercase, distinct ids. Returns { outcome, orderId?, item? }; only the
+ * 'created' outcome writes anything.
+ *
+ * Lock order is account, court, items (by id). Account deletion takes the same
+ * order, so the two wait for each other instead of deadlocking.
+ */
+async function checkout({ playerId, courtId, checkoutKey, lines }) {
+  const client = await pool.connect();
+  const stop = async (result) => {
+    await client.query('ROLLBACK');
+    return result;
+  };
+
+  try {
+    await client.query('BEGIN');
+
+    // Serialises this player's checkouts (so a double submission is seen by the
+    // second one) and blocks account deletion until we finish.
+    const player = await client.query('SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE', [playerId]);
+    if (player.rowCount === 0) return await stop({ outcome: 'no-account' });
+
+    // A repeat is answered before stock is looked at: it buys nothing new.
+    const previous = await client.query(
+      'SELECT id, court_id FROM orders WHERE player_id = $1 AND checkout_key = $2',
+      [playerId, checkoutKey]
+    );
+    if (previous.rowCount > 0) {
+      const same = await isSameCart(client, previous.rows[0], courtId, lines);
+      return await stop({ outcome: same ? 'replayed' : 'key-reused', orderId: previous.rows[0].id });
+    }
+
+    const court = await client.query('SELECT id FROM courts WHERE id = $1 FOR KEY SHARE', [courtId]);
+    if (court.rowCount === 0) return await stop({ outcome: 'unknown-court' });
+
+    // FOR UPDATE before reading the quantity: a second buyer waits here and
+    // then sees the true remaining stock. ORDER BY keeps two carts with the
+    // same items from deadlocking.
+    const locked = await client.query(
+      `SELECT id, court_id, name, quantity, price_php FROM items
+       WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
+      [lines.map(l => l.itemId)]
+    );
+    if (locked.rowCount !== lines.length) return await stop({ outcome: 'unknown-item' });
+    if (locked.rows.some(item => item.court_id !== courtId)) return await stop({ outcome: 'wrong-court' });
+
+    const wanted = new Map(lines.map(l => [l.itemId, l.quantity]));
+    const short = locked.rows.find(item => item.quantity < wanted.get(item.id));
+    if (short) return await stop({ outcome: 'out-of-stock', item: short.name });
+
+    const order = await client.query(
+      'INSERT INTO orders (court_id, player_id, checkout_key) VALUES ($1, $2, $3) RETURNING id',
+      [courtId, playerId, checkoutKey]
+    );
+    const orderId = order.rows[0].id;
+    for (const item of locked.rows) {
+      // The price comes from the locked row, never from the client.
+      await client.query(
+        'INSERT INTO order_items (order_id, item_id, quantity, unit_price_php) VALUES ($1, $2, $3, $4)',
+        [orderId, item.id, wanted.get(item.id), item.price_php]
+      );
+      await client.query('UPDATE items SET quantity = quantity - $2 WHERE id = $1', [item.id, wanted.get(item.id)]);
+    }
+
+    await client.query('COMMIT');
+    return { outcome: 'created', orderId };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = {
+  findOrdersByPlayer,
+  findOrdersByCourt,
+  findOrderById,
+  findPlayerOrderById,
+  markPickedUp,
+  checkout,
+};

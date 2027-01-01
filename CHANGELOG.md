@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added (PR-20)
+
+- Checkout endpoint `POST /api/orders`: creates an order and reduces stock in one transaction; a repeated submission creates one order.
+- Deleting a player returns the stock of uncollected orders; an ordered item can no longer be deleted. Re-run `db/schema.sql` to add `orders.checkout_key`.
+
 ### CI
 
 - The Playwright browser install retries stalled Ubuntu package downloads and stops after 10 minutes, after a stalled mirror ran a `main` job past its 20-minute limit.

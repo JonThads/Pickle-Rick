@@ -200,6 +200,14 @@ CREATE TABLE IF NOT EXISTS order_items (
     unit_price_php NUMERIC(10, 2) NOT NULL
 );
 
+-- PR-20: the client sends one key per checkout attempt, so sending the same
+-- checkout twice creates one order. Added with ALTER so this file can be re-run
+-- on an existing database; orders from before checkout have no key (NULLs are
+-- distinct in a unique index).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS checkout_key UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS orders_player_checkout_key
+    ON orders (player_id, checkout_key);
+
 -- -----------------------------------------------------------------------------
 -- NOTIFICATIONS  (in-app only - PR-33 / FR-13)
 -- -----------------------------------------------------------------------------

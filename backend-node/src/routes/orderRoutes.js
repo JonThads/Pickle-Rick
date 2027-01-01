@@ -7,6 +7,9 @@ const { requireAuth, requireRole } = require('../middleware/authMiddleware');
 // so requests to other /api paths are never touched by this router.
 const router = express.Router();
 
+// PR-20: checkout - a player turns their cart into an order.
+router.post('/orders', requireAuth, requireRole('player'), orderController.checkoutOrder);
+
 // BR-07 / FR-05: a player's own order history.
 router.get('/orders/mine', requireAuth, requireRole('player'), orderController.listMyOrders);
 
