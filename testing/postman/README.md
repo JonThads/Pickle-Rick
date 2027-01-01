@@ -65,6 +65,7 @@ folders depend on accounts, tokens and resources created earlier.
 | Pasalo Atomic Approval - PR-123 | Two overlapping approvals for one remaining place, persisted eight-player roster, approved/disapproved replay conflicts, and disapproval at full capacity (FR-08, NFR-01) |
 | Book In Any City - PR-136 | Court in a city the player is not registered in: city list shows it once, variant search finds it, booking and Pasalo join work, profile location unchanged; unrelated, pending and declined viewers get a head count with no names, photos or roster fields, owner and approved member keep the roster (BR-02, FR-03/07/08, UC-03, UC-05-01/02) |
 | Items | CRUD, foreign admin/player rejection, wrong-court item, unchanged stock after forbidden writes, persisted edits/deletion (BR-07, FR-10, UC-04) |
+| Orders - PR-19 | Order list and pickup endpoints: 401/403/400/404 precedence and empty lists for the player and the owning admin. Orders cannot be created over HTTP until checkout (PR-20), so happy-path pickup, 409 transitions and concurrency are covered by `backend-node/test/orders.test.js` (BR-07, FR-05, NFR-02) |
 | Cleanup | Delete remaining accounts via API and verify tokens return 401; admin deletion cascades courts, bookings, join requests and inventory (BR-08, FR-12, UC-06) |
 
 The multiple-pending-manual-booking requirement remains disputed in the source
