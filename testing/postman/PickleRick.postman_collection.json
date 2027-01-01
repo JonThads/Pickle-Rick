@@ -8849,6 +8849,673 @@
       ]
     },
     {
+      "name": "Orders - PR-19",
+      "item": [
+        {
+          "name": "My Orders - Player Empty",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/orders/mine",
+            "description": "PR-19 / BR-07, FR-05. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / BR-07, FR-05: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();\npm.expect(Object.keys(body)).to.eql(['orders']);\npm.expect(body.orders).to.be.an('array').that.is.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My Orders - Unauthenticated",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/orders/mine",
+            "description": "PR-19 / NFR-02. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / NFR-02: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My Orders - Admin Forbidden",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/orders/mine",
+            "description": "PR-19 / NFR-02. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / NFR-02: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Court Orders - Owner Empty",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{courtId}}/orders",
+            "description": "PR-19 / BR-07, FR-05. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / BR-07, FR-05: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response shape', () => {",
+                  "const body = pm.response.json();\npm.expect(Object.keys(body)).to.eql(['orders']);\npm.expect(body.orders).to.be.an('array').that.is.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Court Orders - Other Admin Forbidden",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminTwoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{courtId}}/orders",
+            "description": "PR-19 / NFR-02. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / NFR-02: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Court Orders - Player Forbidden",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{courtId}}/orders",
+            "description": "PR-19 / NFR-02. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / NFR-02: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Court Orders - Unknown Court",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/{{unknownUuid}}/orders",
+            "description": "PR-19 / FR-05. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / FR-05: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 404', () => pm.response.to.have.status(404));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Court Orders - Malformed Court Id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/courts/not-a-uuid/orders",
+            "description": "PR-19 / NFR-02. Run the full collection in order; IDs and tokens belong to this run only."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / NFR-02: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pickup - Unauthenticated",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/orders/{{unknownUuid}}/status",
+            "description": "PR-19 / NFR-02. Run the full collection in order; IDs and tokens belong to this run only.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"picked_up\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / NFR-02: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pickup - Player Forbidden",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{playerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/orders/{{unknownUuid}}/status",
+            "description": "PR-19 / NFR-02. Run the full collection in order; IDs and tokens belong to this run only.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"picked_up\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / NFR-02: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pickup - Malformed Order Id",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/orders/not-a-uuid/status",
+            "description": "PR-19 / NFR-02. Run the full collection in order; IDs and tokens belong to this run only.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"picked_up\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / NFR-02: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pickup - Unknown Order",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/orders/{{unknownUuid}}/status",
+            "description": "PR-19 / FR-05. Run the full collection in order; IDs and tokens belong to this run only.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"picked_up\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / FR-05: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 404', () => pm.response.to.have.status(404));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pickup - Unknown Order Wins Over Bad Status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/orders/{{unknownUuid}}/status",
+            "description": "PR-19 / FR-05. Run the full collection in order; IDs and tokens belong to this run only.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"cancelled\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('unknownUuid', '00000000-0000-4000-8000-000000000019');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// PR-19 / FR-05: verify the contract; no order can be created before checkout (PR-20).",
+                  "pm.test('status 404', () => pm.response.to.have.status(404));",
+                  "pm.test('response shape', () => {",
+                  "pm.expect(pm.response.json().error).to.be.a('string').and.not.empty;",
+                  "});",
+                  ""
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Cleanup",
       "item": [
         {
@@ -10238,6 +10905,10 @@
       "key": "pbFirstWithdrawnAt",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "unknownUuid",
+      "value": ""
     }
   ]
 }
