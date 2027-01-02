@@ -4,6 +4,7 @@ import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 import PlayerDashboard from './pages/PlayerDashboard.jsx';
 import CourtShop from './pages/CourtShop.jsx';
+import PlayerOrders from './pages/PlayerOrders.jsx';
 import AdminDashboard from './pages/AdminDashboard.jsx';
 import AdminCourtDetail from './pages/AdminCourtDetail.jsx';
 import AdminReports from './pages/AdminReports.jsx';
@@ -115,6 +116,14 @@ export default function App() {
           element={
             <RequireAuth>
               <CourtShop />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/player/orders"
+          element={
+            <RequireAuth>
+              <PlayerOrders />
             </RequireAuth>
           }
         />

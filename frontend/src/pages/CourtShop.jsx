@@ -309,7 +309,10 @@ function PlacedPanel({ order, onDone }) {
       ))}
       <p className="shop-total"><span>Total</span><strong>₱{order.total_php}</strong></p>
       <p style={MUTED}>Pick up and pay at {order.court_name}.</p>
-      <button type="button" className="secondary" onClick={onDone}>Continue shopping</button>
+      <div className="shop-actions">
+        <Link className="button-link" to="/player/orders">My orders</Link>
+        <button type="button" className="secondary" onClick={onDone}>Continue shopping</button>
+      </div>
     </div>
   );
 }

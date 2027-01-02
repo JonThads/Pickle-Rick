@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added (PR-22)
+
+- "My orders" page for players (BR-07, FR-19, UC-08), linked from the dashboard and after ordering: court, items, prices paid, total and status (placed, picked up, cancelled), newest first.
+
 ### Added (PR-21)
 
 - Court shop page for players (BR-07, FR-05, FR-18, UC-07), opened from "Shop" on a court card: that court's items only, a cart kept in the browser per player and court, a confirmation step, and the server's total after ordering. A lost reply can be retried without ordering twice.

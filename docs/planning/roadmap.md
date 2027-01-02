@@ -131,7 +131,7 @@ effectively pre-agreed. Needs:
 
 ### Frontend — missing pages/flows
 - [x] Player-facing shop: browse a court's items, cart, checkout (BR-07, PR-21)
-- [ ] Player order history / pickup status
+- [x] Player order history / pickup status (PR-22)
 - [ ] Wire up `AdminReports.jsx` to real data once analytics-python exists
   (currently a "Coming soon" placeholder — intentionally not faked)
 - [x] "Delete account" in Profile Settings (UC-06) — two-step confirm with

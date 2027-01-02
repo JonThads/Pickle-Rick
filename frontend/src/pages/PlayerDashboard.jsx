@@ -536,7 +536,10 @@ export default function PlayerDashboard() {
   return (
     <div className="page">
       <span className="label-tag">PLAYER DASHBOARD</span>
-      <h2>Find a court</h2>
+      <div className="order-head">
+        <h2>Find a court</h2>
+        <Link className="button-link" to="/player/orders">My orders</Link>
+      </div>
 
       {/* PR-33 / FR-13: unread indicator + list; loads with the dashboard. */}
       <NotificationsPanel />
