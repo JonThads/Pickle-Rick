@@ -10,7 +10,6 @@ import {
   cartStorageKey,
   createCartStore,
   isCheckoutUncertain,
-  newCheckoutKey,
   priceCart,
   quantityOf,
   reconcile,
@@ -63,7 +62,7 @@ function Shop({ courtId, playerId, token }) {
       if (!current.pending) {
         const fitted = reconcile(current.lines, data.items);
         if (fitted.changes.length > 0) {
-          current = store.write({ ...current, lines: fitted.lines });
+          current = store.edit(fitted.lines);
           setChanges(fitted.changes);
         }
       }
@@ -79,9 +78,12 @@ function Shop({ courtId, playerId, token }) {
     load();
     // Another tab of this player changed or ordered the same cart.
     function onStorage(event) {
-      if (event.key !== null && event.key !== store.key) return;
-      setCart(store.read());
+      if (event.key !== null && event.key !== store.storageKey) return;
       setReviewing(false);
+      // Shown only after it is fitted to current stock, which may differ from
+      // the stock on this page. Meanwhile the old cart cannot be ordered: its
+      // key no longer matches the stored one.
+      load();
     }
     window.addEventListener('storage', onStorage);
     return () => {
@@ -99,11 +101,9 @@ function Shop({ courtId, playerId, token }) {
   function changeQuantity(item, quantity) {
     // Start from storage, not from state, so another tab's change is kept.
     const current = store.read();
-    if (!current.pending) {
-      setCart(store.write({ ...current, lines: setQuantity(current.lines, item, quantity) }));
-    } else {
-      setCart(current);
-    }
+    setCart(current.pending
+      ? current
+      : store.edit(reconcile(setQuantity(current.lines, item, quantity), items).lines));
     setChanges([]);
     setPlacedOrder(null);
   }
@@ -119,14 +119,16 @@ function Shop({ courtId, playerId, token }) {
   }
 
   async function placeOrder() {
-    const checkout = store.beginCheckout(cart.lines, newCheckoutKey);
-    if (!checkout) {
-      setCart(store.read());
+    const { cart: checkout, problem } = store.beginCheckout(cart.key);
+    if (problem) {
       setReviewing(false);
-      setError('Your cart changed in another tab. Please check it and review the order again.');
+      setError(problem === 'changed'
+        ? 'Your cart changed in another tab. Please check it and review the order again.'
+        : 'Your browser could not save the cart, so the order was not sent. Free some browser storage or leave private mode, then try again.');
+      load();
       return;
     }
-    setCart(store.read());
+    setCart(checkout);
     setBusy(true);
     setError(null);
     try {
@@ -151,12 +153,13 @@ function Shop({ courtId, playerId, token }) {
       'Your last order may already have been placed. Start over only if you are sure it was not, or you could buy the same items twice.'
     );
     if (!sure) return;
-    setCart(store.finishCheckout(cart.pending.key, false));
+    // Only the cart shown here; a new key, because this is a new order.
+    if (store.read().key === cart.key) store.edit(cart.lines);
     load();
   }
 
   const { rows, total } = priceCart(cart.lines, items ?? []);
-  const locked = busy || reviewing || cart.pending !== null;
+  const locked = busy || reviewing || cart.pending;
 
   return (
     <div className="page">
@@ -199,7 +202,7 @@ function Shop({ courtId, playerId, token }) {
               </ul>
             )}
             {cart.pending ? (
-              <PendingPanel pending={cart.pending} items={items} busy={busy} onRetry={placeOrder} onDiscard={discardPending} />
+              <PendingPanel lines={cart.lines} items={items} busy={busy} onRetry={placeOrder} onDiscard={discardPending} />
             ) : placedOrder ? (
               <PlacedPanel order={placedOrder} onDone={() => setPlacedOrder(null)} />
             ) : (
@@ -273,12 +276,12 @@ function OrderLine({ name, quantity, price, total }) {
   );
 }
 
-function PendingPanel({ pending, items, busy, onRetry, onDiscard }) {
+function PendingPanel({ lines, items, busy, onRetry, onDiscard }) {
   const names = new Map(items.map((item) => [item.id, item.name]));
   return (
     <div role="status">
       <h3>{busy ? 'Placing your order…' : 'We could not confirm your order'}</h3>
-      {pending.lines.map((line) => (
+      {lines.map((line) => (
         <p key={line.itemId} className="shop-line">
           <span>{line.quantity} × {names.get(line.itemId) ?? 'Item no longer listed'}</span>
         </p>
