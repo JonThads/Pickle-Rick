@@ -77,6 +77,22 @@ test('the item list names its court and holds only that court\'s items', async (
     assert.ok(!body.items.some(i => i.id === elsewhere.id));
 });
 
+test('an item with an unusable price, quantity or outside photo is refused on create and update (PR-21)', async () => {
+    const item = await makeItem(3, 50);
+    const bad = [{ pricePhp: -0.01 }, { pricePhp: 'NaN' }, { pricePhp: 100000000 }, { quantity: -1 }, { quantity: 1.5 },
+        { quantity: 2147483648 }, { photoUrl: 'https://tracker.example/p.png' }, { photoUrl: '//tracker.example/p.png' },
+        { photoUrl: '/uploads/../x.png' }, { photoUrl: 5 }];
+    for (const fields of bad) {
+        const created = await api(`/courts/${court.id}/items`, admin, 'POST', { name: 'Bad', pricePhp: 1, quantity: 1, ...fields });
+        assert.equal(created.status, 400, `create ${JSON.stringify(fields)}`);
+        assert.equal((await api(`/courts/${court.id}/items/${item.id}`, admin, 'PATCH', fields)).status, 400, `update ${JSON.stringify(fields)}`);
+    }
+    const stored = (await pool.query('SELECT quantity, price_php, photo_url FROM items WHERE id = $1', [item.id])).rows[0];
+    assert.deepEqual(stored, { quantity: 3, price_php: '50.00', photo_url: null });
+    const ok = await api(`/courts/${court.id}/items/${item.id}`, admin, 'PATCH', { pricePhp: 0, quantity: 0, photoUrl: '/uploads/ball-1.png' });
+    assert.equal(ok.status, 200);
+});
+
 test('creates one order at the server price and reduces stock', async () => {
     const a = await makeItem(5, 1250.5);
     const b = await makeItem(3, 99.9);

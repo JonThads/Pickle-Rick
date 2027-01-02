@@ -31,6 +31,27 @@ async function listItems(req, res, next) {
   }
 }
 
+// PR-21: what the shop shows and charges must be sound before it is stored.
+const MAX_QUANTITY = 2147483647;  // largest PostgreSQL INTEGER
+const MAX_PRICE_PHP = 99999999.99; // largest NUMERIC(10, 2)
+// Players' browsers load item photos, so an outside address would learn who
+// visits the shop and when. Only files this app serves itself are accepted.
+const OWN_PHOTO = /^\/uploads\/[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
+
+/** The first problem with the given fields, or null. Fields left out are not checked. */
+function findInvalidField({ photoUrl, quantity, pricePhp }) {
+  if (pricePhp != null && !(typeof pricePhp === 'number' && pricePhp >= 0 && pricePhp <= MAX_PRICE_PHP)) {
+    return `pricePhp must be a number from 0 to ${MAX_PRICE_PHP}`;
+  }
+  if (quantity != null && !(Number.isInteger(quantity) && quantity >= 0 && quantity <= MAX_QUANTITY)) {
+    return `quantity must be a whole number from 0 to ${MAX_QUANTITY}`;
+  }
+  if (photoUrl != null && photoUrl !== '' && !(typeof photoUrl === 'string' && OWN_PHOTO.test(photoUrl))) {
+    return 'photoUrl must be a photo uploaded to this app';
+  }
+  return null;
+}
+
 /**
  * POST /api/courts/:courtId/items  (admin, must own the court)
  */
@@ -44,6 +65,8 @@ async function createItem(req, res, next) {
     if (!name || pricePhp == null) {
       return res.status(400).json({ error: 'name and pricePhp are required' });
     }
+    const invalid = findInvalidField(req.body);
+    if (invalid) return res.status(400).json({ error: invalid });
 
     const item = await Item.createItem({
       courtId: court.id,
@@ -74,6 +97,9 @@ async function updateItem(req, res, next) {
     if (!existing || existing.court_id !== court.id) {
       return res.status(404).json({ error: 'Item not found on this court' });
     }
+
+    const invalid = findInvalidField(req.body);
+    if (invalid) return res.status(400).json({ error: invalid });
 
     const { name, details, photoUrl, quantity, pricePhp } = req.body;
     const item = await Item.updateItem(itemId, { name, details, photoUrl, quantity, pricePhp });
