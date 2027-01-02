@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 import PlayerDashboard from './pages/PlayerDashboard.jsx';
+import CourtShop from './pages/CourtShop.jsx';
 import AdminDashboard from './pages/AdminDashboard.jsx';
 import AdminCourtDetail from './pages/AdminCourtDetail.jsx';
 import AdminReports from './pages/AdminReports.jsx';
@@ -106,6 +107,14 @@ export default function App() {
           element={
             <RequireAuth>
               <PlayerDashboard />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/player/courts/:courtId/shop"
+          element={
+            <RequireAuth>
+              <CourtShop />
             </RequireAuth>
           }
         />

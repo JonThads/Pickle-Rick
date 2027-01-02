@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added (PR-21)
+
+- Court shop page for players (BR-07, FR-05, FR-18, UC-07), opened from "Shop" on a court card: that court's items only, a cart kept in the browser per player and court, a confirmation step, and the server's total after ordering. A lost reply can be retried without ordering twice.
+- `GET /api/courts/:courtId/items` also returns the court's id, name and location.
+- Creating or updating an item now refuses invalid prices and quantities, and photos from outside the app, which could track players.
+
 ### Added (PR-20)
 
 - Checkout endpoint `POST /api/orders`: creates an order and reduces stock in one transaction; a repeated submission creates one order.

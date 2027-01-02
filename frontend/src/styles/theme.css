@@ -840,3 +840,97 @@ select {
     font-weight: 700;
   }
 }
+
+/* =============================================================================
+   Court shop (PR-21): items beside a cart that stays in view
+   ========================================================================== */
+
+.shop-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.shop-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.shop-item {
+  padding: 0;
+}
+
+.shop-item.sold-out .item-photo-slot,
+.shop-item.sold-out strong {
+  opacity: 0.55;
+}
+
+.shop-item-body {
+  padding: 0.75rem;
+}
+
+.shop-stepper,
+.shop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.shop-stepper button {
+  padding: 0.3em 0.9em;
+}
+
+.shop-cart {
+  position: sticky;
+  top: 1rem;
+}
+
+.shop-changes {
+  margin: 0 0 1rem;
+  padding: 0.6rem 0.75rem 0.6rem 1.75rem;
+  border-left: 4px solid var(--color-wax-seal);
+  background: var(--color-surface-raised);
+  font-size: 0.85rem;
+}
+
+.shop-line,
+.shop-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.4rem 0;
+}
+
+.shop-line > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.shop-total {
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 2px dashed var(--color-divider-dash);
+}
+
+/* A link that leads somewhere but sits beside buttons (Shop, next to Book). */
+.button-link {
+  display: inline-block;
+  font-weight: 600;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  padding: 0.65em 1.4em;
+  color: var(--color-ink);
+  text-decoration: none;
+}
+
+@media (max-width: 720px) {
+  .shop-layout {
+    grid-template-columns: 1fr;
+  }
+  .shop-cart {
+    position: static;
+  }
+}
