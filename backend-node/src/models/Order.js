@@ -4,8 +4,8 @@
 // Shop orders (BR-07, FR-05): the `orders` header plus its `order_items` lines.
 // SQL only - every rule (who may see or change what, which status moves are
 // allowed) lives in controllers/orderController.js. This model reads orders,
-// creates them at checkout (PR-20) and performs the one placed -> picked_up
-// update. Cancellation is PR-23.
+// creates them at checkout (PR-20) and ends a placed order as picked up (PR-19)
+// or cancelled (PR-23).
 
 const pool = require('../config/db');
 
@@ -87,26 +87,46 @@ async function findOrderById(id, db = pool) {
 }
 
 /**
- * placed -> picked_up, atomically. The WHERE clause carries the expected
+ * placed -> picked_up or cancelled, atomically. The WHERE clause carries the expected
  * status and court, so the check and the write are one statement: when two
- * pickups race, PostgreSQL makes the second wait for the first's row lock,
+ * changes race, PostgreSQL makes the second wait for the first's row lock,
  * re-evaluates `status = 'placed'` on the new row version, and updates
  * nothing. Returns the updated order (admin shape), or null when no row was
  * changed.
  *
  * The reply is read before COMMIT (PR-20): the updated row stays locked until
  * then, so the player deleting their account cannot remove it in between.
+ *
+ * PR-23: cancelling returns the stock in the same transaction. Only the request
+ * that changed the status reaches that step, so stock is returned exactly once.
+ * Lock order is order, then items by id, as in account deletion and checkout.
  */
-async function markPickedUp(id, courtId) {
+async function settleOrder(id, courtId, status) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const updated = await client.query(
-      `UPDATE orders SET status = 'picked_up'
+      `UPDATE orders SET status = $3
        WHERE id = $1 AND court_id = $2 AND status = 'placed'
        RETURNING id`,
-      [id, courtId]
+      [id, courtId, status]
     );
+    if (updated.rowCount > 0 && status === 'cancelled') {
+      await client.query(
+        `SELECT id FROM items
+         WHERE id IN (SELECT item_id FROM order_items WHERE order_id = $1)
+         ORDER BY id FOR UPDATE`,
+        [id]
+      );
+      // Summed per item: an UPDATE ... FROM applies only one of several lines.
+      await client.query(
+        `UPDATE items i SET quantity = i.quantity + l.quantity
+         FROM (SELECT item_id, SUM(quantity) AS quantity FROM order_items
+               WHERE order_id = $1 GROUP BY item_id) l
+         WHERE i.id = l.item_id`,
+        [id]
+      );
+    }
     const order = updated.rowCount > 0 ? await findOrderById(id, client) : null;
     await client.query('COMMIT');
     return order;
@@ -219,6 +239,6 @@ module.exports = {
   findOrdersByPlayer,
   findOrdersByCourt,
   findOrderById,
-  markPickedUp,
+  settleOrder,
   checkout,
 };

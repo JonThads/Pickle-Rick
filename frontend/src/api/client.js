@@ -150,4 +150,8 @@ export const api = {
     }),
   // PR-22 / FR-16: the player's own orders (the server reads the token).
   listMyOrders: (token) => request('/api/orders/mine', { token }),
+  // PR-23 / FR-20: the court admin's orders; status is 'picked_up' or 'cancelled'.
+  listCourtOrders: (courtId, token) => request(`/api/courts/${courtId}/orders`, { token }),
+  updateOrderStatus: (orderId, status, token) =>
+    request(`/api/orders/${orderId}/status`, { method: 'PATCH', body: { status }, token }),
 };
