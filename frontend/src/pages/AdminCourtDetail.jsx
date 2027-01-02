@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { api } from '../api/client.js';
 import AdminSidebar from '../components/AdminSidebar.jsx';
 import Avatar from '../components/Avatar.jsx';
+import CourtOrders from '../components/CourtOrders.jsx';
 import PlayerSlots from '../components/PlayerSlots.jsx';
 import CalendarPicker from '../components/CalendarPicker.jsx';
 import PickleballWatermark from '../components/PickleballWatermark.jsx';
@@ -225,6 +226,8 @@ export default function AdminCourtDetail() {
             </div>
           );
         })}
+
+        <CourtOrders courtId={courtId} onStockReturned={loadItems} />
 
         <h3 className="section-divider" style={{ marginTop: '2.5rem', paddingTop: '2rem' }}>Inventory</h3>
         <div className="inventory-grid" style={{ marginBottom: '1.5rem' }}>

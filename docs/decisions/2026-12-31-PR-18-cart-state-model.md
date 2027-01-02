@@ -1,6 +1,6 @@
 # Cart state and checkout rules (PR-18)
 
-Decided by the CEO on 2026-12-31. Traces: BR-07, FR-05. Not implemented yet (PR-19 to PR-23).
+Decided by the CEO on 2026-12-31. Traces: BR-07, FR-05. Implemented by PR-19 to PR-23.
 
 ## Decision: the cart lives in the player's browser
 

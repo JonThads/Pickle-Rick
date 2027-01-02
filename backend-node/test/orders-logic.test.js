@@ -15,7 +15,7 @@ const state = {};
 beforeEach(() => {
     Object.assign(state, {
         calls: [], order: { id: ORDER, court_id: COURT, status: 'placed' },
-        courts: { [COURT]: { id: COURT, admin_id: ADMIN } }, pickupResult: undefined,
+        courts: { [COURT]: { id: COURT, admin_id: ADMIN } }, pickupResult: undefined, failure: null,
     });
 });
 
@@ -29,9 +29,10 @@ require.cache[modelPath('Order')] = {
         findOrdersByPlayer: async (id) => { state.calls.push(['player', id]); return []; },
         findOrdersByCourt: async (id) => { state.calls.push(['court', id]); return []; },
         findOrderById: async () => state.order,
-        markPickedUp: async (id, courtId) => {
-            state.calls.push(['pickup', id, courtId]);
-            return state.pickupResult === undefined ? { ...state.order, status: 'picked_up' } : state.pickupResult;
+        settleOrder: async (id, courtId, status) => {
+            state.calls.push([status, id, courtId]);
+            if (state.failure) throw state.failure;
+            return state.pickupResult === undefined ? { ...state.order, status } : state.pickupResult;
         },
     },
 };
@@ -69,7 +70,7 @@ test('pickup: success returns the updated order and uses the stored court id', a
     const r = await patch({ status: 'picked_up', courtId: OTHER });
     assert.equal(r.status, 200);
     assert.equal(r.body.order.status, 'picked_up');
-    assert.deepEqual(state.calls, [['pickup', ORDER, COURT]]);
+    assert.deepEqual(state.calls, [['picked_up', ORDER, COURT]]);
 });
 
 test('pickup: precedence 400 id, 404 order, 403 owner, 400 status, 409 state', async () => {
@@ -78,9 +79,9 @@ test('pickup: precedence 400 id, 404 order, 403 owner, 400 status, 409 state', a
     assert.equal((await patch({})).status, 404);
     state.order = { id: ORDER, court_id: COURT, status: 'picked_up' };
     // Not the owner AND a bad status AND a final order: ownership comes first.
-    assert.equal((await patch({ status: 'cancelled' }, { id: OTHER, role: 'admin' })).status, 403);
+    assert.equal((await patch({ status: 'bogus' }, { id: OTHER, role: 'admin' })).status, 403);
     // Owner, bad status, final order: status validation comes before the state check.
-    assert.equal((await patch({ status: 'cancelled' })).status, 400);
+    assert.equal((await patch({ status: 'bogus' })).status, 400);
     assert.equal((await patch(undefined)).status, 400);
     assert.equal((await patch({ status: 'placed' })).status, 400);
     assert.equal((await patch({ status: 'picked_up' })).status, 409);
@@ -94,6 +95,19 @@ test('pickup: cancelled order is 409, and a lost race (no row updated) is 409; r
     state.pickupResult = null; // another request won between the read and the UPDATE
     assert.equal((await patch({ status: 'picked_up' })).status, 409);
     assert.equal((await patch({ status: 'picked_up' })).status, 409);
+});
+
+test('cancel (PR-23): placed succeeds; a picked up or cancelled order is 409; stock overflow is 409', async () => {
+    assert.equal((await patch({ status: 'cancelled' })).body.order.status, 'cancelled');
+    assert.deepEqual(state.calls, [['cancelled', ORDER, COURT]]);
+    state.failure = Object.assign(new Error('integer out of range'), { code: '22003' });
+    assert.equal((await patch({ status: 'cancelled' })).status, 409);
+    state.calls = [];
+    for (const status of ['picked_up', 'cancelled']) {
+        state.order.status = status;
+        assert.equal((await patch({ status: 'cancelled' })).status, 409);
+    }
+    assert.equal(state.calls.length, 0, 'a final order is never sent to the database');
 });
 
 test('database failures go to next() and are not turned into other statuses', async () => {

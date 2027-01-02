@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added (PR-23)
+
+- Orders in Admin Court Detail (BR-07, FR-20, UC-09): filter by status, mark picked up, or cancel after a confirmation.
+- `PATCH /api/orders/:id/status` accepts `cancelled` for a placed order and returns its stock in the same transaction, exactly once.
+
 ### Added (PR-22)
 
 - "My orders" page for players (BR-07, FR-19, UC-08), linked from the dashboard and after ordering: court, items, prices paid, total and status (placed, picked up, cancelled), newest first.

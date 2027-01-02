@@ -2,10 +2,10 @@
 // Order controller
 // =============================================================================
 // BR-07 / FR-05 / NFR-02. Lists orders and lets the court's admin mark one as
-// picked up. CEO rules (docs/decisions/2026-12-31-PR-18-cart-state-model.md):
+// picked up or cancel it. CEO rules (docs/decisions/2026-12-31-PR-18-cart-state-model.md):
 // no payment is taken or recorded, only the court admin changes an order, and
-// a picked_up order is final. Checkout (PR-20) creates orders; cancellation is
-// PR-23, so the only transition here is placed -> picked_up.
+// a picked_up order is final. Checkout (PR-20) creates orders; only a placed
+// order can change, to picked_up or (PR-23) cancelled, which returns its stock.
 
 const Order = require('../models/Order');
 const { loadOwnedCourtOr403 } = require('../utils/courtOwnership');
@@ -114,7 +114,7 @@ async function listCourtOrders(req, res, next) {
 
 /**
  * PATCH /api/orders/:id/status  (admin only, must own the order's court)
- * Body: { "status": "picked_up" }. Extra fields are ignored.
+ * Body: { "status": "picked_up" | "cancelled" }. Extra fields are ignored.
  * Check order (the approved precedence): authentication (401) and role (403)
  * run in the route; then id format 400, order exists 404, court ownership 403,
  * requested status 400, current state 409.
@@ -136,29 +136,35 @@ async function updateOrderStatus(req, res, next) {
     const court = await loadOwnedCourtOr403(req, res, order.court_id);
     if (!court) return;
 
-    if (req.body?.status !== 'picked_up') {
-      return res.status(400).json({ error: 'status must be "picked_up"' });
+    const status = req.body?.status;
+    if (status !== 'picked_up' && status !== 'cancelled') {
+      return res.status(400).json({ error: 'status must be "picked_up" or "cancelled"' });
     }
 
     // Fast, friendly refusal. It is not what guarantees correctness: the
     // conditional UPDATE below is, because the order may change between the
     // read above and the write.
     if (order.status !== 'placed') {
-      return res.status(409).json({ error: `Order is ${order.status} and cannot be picked up` });
+      return res.status(409).json({ error: `Order is already ${order.status.replace('_', ' ')}` });
     }
 
-    const updated = await Order.markPickedUp(order.id, court.id);
+    const updated = await Order.settleOrder(order.id, court.id, status);
     if (!updated) {
       // PR-20: an account deletion may have removed the order since the read
       // above; answer as if the deletion had run first.
       if (!(await Order.findOrderById(order.id))) {
         return res.status(404).json({ error: 'Order not found' });
       }
-      // Lost a race with another pickup (or a later cancellation).
+      // Lost a race with another pickup or cancellation.
       return res.status(409).json({ error: 'Order is no longer placed' });
     }
     res.json({ order: updated });
   } catch (error) {
+    // PR-23: the returned stock would overflow the quantity column. Everything
+    // was rolled back, so the order is still placed.
+    if (error.code === '22003') {
+      return res.status(409).json({ error: 'The stock of this order cannot be returned; lower the item quantity first' });
+    }
     next(error);
   }
 }

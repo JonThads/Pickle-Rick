@@ -190,13 +190,13 @@ test('pickup: refusals leave the order unchanged, in the approved precedence', a
     assert.equal((await pickup(randomUUID(), admin, {})).status, 404, 'existence before status');
     assert.equal((await pickup(id, otherAdmin, {})).status, 403, 'ownership before status');
     assert.equal((await pickup(id, otherAdmin)).status, 403);
-    for (const body of [{}, { status: 'placed' }, { status: 'cancelled' }, { status: 'bogus' }, { status: 5 }]) {
+    for (const body of [{}, { status: 'placed' }, { status: 'bogus' }, { status: 5 }]) {
         assert.equal((await pickup(id, admin, body)).status, 400, JSON.stringify(body));
     }
     assert.equal((await stored(id)).status, 'placed');
     const cancelled = await seedOrder({ status: 'cancelled' });
     assert.equal((await pickup(cancelled, admin)).status, 409);
-    assert.equal((await pickup(cancelled, admin, { status: 'cancelled' })).status, 400, 'status checked before state');
+    assert.equal((await pickup(cancelled, admin, { status: 'bogus' })).status, 400, 'status checked before state');
     assert.equal((await stored(cancelled)).status, 'cancelled');
 });
 
@@ -216,4 +216,64 @@ test('pickup: concurrent requests give exactly one 200 and one 409', async () =>
         assert.deepEqual(results.map(r => r.status).sort(), [200, 409, 409]);
         assert.equal((await stored(id)).status, 'picked_up');
     }
+});
+
+// PR-23: cancelling returns the stock, once, and only for a placed order.
+const cancel = (id, actor) => pickup(id, actor, { status: 'cancelled' });
+const quantity = async (item) => (await pool.query('SELECT quantity FROM items WHERE id = $1', [item.id])).rows[0].quantity;
+const setQuantity = (item, value) => pool.query('UPDATE items SET quantity = $2 WHERE id = $1', [item.id, value]);
+
+test('cancel: every line returns to stock and the lines are kept as history', async () => {
+    await setQuantity(itemA, 5);
+    await setQuantity(itemB, 0);
+    // Two lines of the same item: both must come back.
+    const id = await seedOrder({ lines: [[itemA, 2, '10.00'], [itemA, 1, '12.00'], [itemB, 4, '5.00']] });
+    const result = await cancel(id, admin);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.order.status, 'cancelled');
+    assert.equal(result.body.order.total_php, '52.00');
+    assert.equal((await stored(id)).status, 'cancelled');
+    assert.deepEqual([await quantity(itemA), await quantity(itemB)], [8, 4]);
+    // Repeating it, or picking it up now, changes nothing.
+    assert.equal((await cancel(id, admin)).status, 409);
+    assert.equal((await pickup(id, admin)).status, 409);
+    assert.deepEqual([await quantity(itemA), await quantity(itemB)], [8, 4]);
+});
+
+test('cancel: a picked up order, another admin and a player are refused without touching stock', async () => {
+    await setQuantity(itemA, 5);
+    const collected = await seedOrder({ status: 'picked_up', lines: [[itemA, 2, '10.00']] });
+    assert.equal((await cancel(collected, admin)).status, 409);
+    const placed = await seedOrder({ lines: [[itemA, 2, '10.00']] });
+    assert.equal((await cancel(placed, otherAdmin)).status, 403);
+    assert.equal((await cancel(placed, player)).status, 403);
+    assert.equal((await cancel(placed, null)).status, 401);
+    assert.equal((await stored(placed)).status, 'placed');
+    assert.equal(await quantity(itemA), 5);
+});
+
+test('cancel: racing a pickup or another cancellation returns stock exactly once or not at all', async () => {
+    for (let round = 0; round < 4; round++) {
+        await setQuantity(itemA, 5);
+        const twice = await seedOrder({ lines: [[itemA, 2, '10.00']] });
+        const results = await Promise.all([cancel(twice, admin), cancel(twice, admin)]);
+        assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+        assert.equal(await quantity(itemA), 7);
+
+        const contested = await seedOrder({ lines: [[itemA, 2, '10.00']] });
+        const [cancelled, collected] = await Promise.all([cancel(contested, admin), pickup(contested, admin)]);
+        assert.deepEqual([cancelled.status, collected.status].sort(), [200, 409]);
+        assert.equal(await quantity(itemA), cancelled.status === 200 ? 9 : 7);
+        assert.equal((await stored(contested)).status, cancelled.status === 200 ? 'cancelled' : 'picked_up');
+    }
+});
+
+test('cancel: stock that no longer fits is 409 and the order stays placed', async () => {
+    await setQuantity(itemA, 2147483647);
+    await setQuantity(itemB, 1);
+    const id = await seedOrder({ lines: [[itemA, 1, '10.00'], [itemB, 1, '5.00']] });
+    assert.equal((await cancel(id, admin)).status, 409);
+    assert.equal((await stored(id)).status, 'placed');
+    assert.equal(await quantity(itemB), 1, 'no line was returned');
+    await setQuantity(itemA, 5);
 });

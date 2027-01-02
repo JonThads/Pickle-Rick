@@ -14,6 +14,10 @@ import { PlayerDashboardPage } from '../pages/PlayerDashboardPage';
 // PR-22 (BR-07, FR-19, UC-08): the player's order history.
 //   SHOP-06-001  empty state; own orders only, newest first, with the price paid and status
 //   SHOP-07-001  a failed load says so and can be retried
+// PR-23 (BR-07, FR-20, UC-09): the admin's order fulfilment view.
+//   SHOP-08-001  only this court's orders; filter; mark picked up
+//   SHOP-09-001  cancelling asks first, returns the stock and shows in My orders
+//   SHOP-10-001  an order changed elsewhere is refused, explained and refreshed
 //
 // Every test owns its accounts and deletes them in afterEach (the admin last, which
 // removes the courts, items and orders with it).
@@ -292,4 +296,89 @@ test('SHOP-07-001: when orders cannot be loaded, the player is told and can try 
     await page.getByRole('button', { name: 'Refresh' }).click();
     await expect(page.getByText('No orders yet.')).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+// PR-23 helpers: the admin's Orders section on the court page.
+const ordersSection = (page: Page) => page.getByRole('region', { name: 'Orders', exact: true });
+const courtOrders = (page: Page) => page.getByRole('list', { name: 'Court orders' }).getByRole('listitem');
+
+async function placeOrder(request: APIRequestContext, who: Account, court: Court, item: Item, quantity: number): Promise<string> {
+    const response = await call(request, '/orders', who, 'POST', { courtId: court.id, items: [{ itemId: item.id, quantity }] }, { 'Idempotency-Key': randomUUID() });
+    expect(response.status()).toBe(201);
+    return (await response.json()).order.id;
+}
+
+async function openCourtOrders(page: Page, admin: Account, court: Court) {
+    const login = new LoginPage(page);
+    await login.goto();
+    await login.login(admin.email, password);
+    await expect(page).toHaveURL(/\/admin$/);
+    await page.goto(`/admin/courts/${court.id}`);
+    await expect(ordersSection(page).getByRole('heading', { name: 'Orders' })).toBeVisible();
+}
+
+test('SHOP-08-001: the admin sees only this court\'s orders, filters them and marks one picked up', async ({ page, request }) => {
+    const { location, admin, player, court } = await arrange(request);
+    const other = await makeCourt(request, admin, location);
+    const ball = await makeItem(request, admin, court, 'Ball', 9, 99.9);
+    const towel = await makeItem(request, admin, other, 'Towel', 9, 80);
+    await placeOrder(request, player, court, ball, 2);
+    await placeOrder(request, player, other, towel, 1);
+
+    await openCourtOrders(page, admin, court);
+    await expect(courtOrders(page)).toHaveCount(1);
+    await expect(courtOrders(page)).toContainText('Shop player');
+    await expect(courtOrders(page)).toContainText(`2 × ${ball.name}`);
+    await expect(courtOrders(page)).toContainText('₱199.80');
+    await courtOrders(page).getByRole('button', { name: 'Mark picked up' }).click();
+    await expect(ordersSection(page)).toContainText('No orders are waiting for pickup.');
+
+    await ordersSection(page).getByRole('button', { name: 'Picked up', exact: true }).click();
+    await expect(courtOrders(page)).toHaveCount(1);
+    await expect(courtOrders(page).getByRole('button')).toHaveCount(0); // final: nothing left to do
+    await ordersSection(page).getByRole('button', { name: 'Cancelled', exact: true }).click();
+    await expect(ordersSection(page)).toContainText('No cancelled orders.');
+    expect(await stock(request, player, court, ball)).toBe(7);
+});
+
+test('SHOP-09-001: cancelling asks first, returns the stock, and the player sees it', async ({ page, request }) => {
+    const { admin, player, court } = await arrange(request);
+    const ball = await makeItem(request, admin, court, 'Ball', 5, 100);
+    await placeOrder(request, player, court, ball, 2);
+
+    await openCourtOrders(page, admin, court);
+    const cancel = courtOrders(page).getByRole('button', { name: 'Cancel order' });
+    page.once('dialog', dialog => dialog.dismiss());
+    await cancel.click();
+    await expect(courtOrders(page)).toHaveCount(1);
+    expect(await stock(request, player, court, ball)).toBe(3);
+
+    page.once('dialog', dialog => {
+        expect(dialog.message()).toContain('₱200.00');
+        return dialog.accept();
+    });
+    await cancel.click();
+    await expect(ordersSection(page)).toContainText('No orders are waiting for pickup.');
+    await expect(page.getByText('₱100.00 · Qty 5')).toBeVisible(); // the inventory below follows
+    expect(await stock(request, player, court, ball)).toBe(5);
+
+    await page.evaluate(() => localStorage.removeItem('pickleRickToken'));
+    await logIn(page, player);
+    await page.getByRole('link', { name: 'My orders' }).click();
+    await expect(page.getByRole('list', { name: 'My orders' }).getByRole('listitem')).toContainText('Cancelled');
+});
+
+test('SHOP-10-001: an order already picked up elsewhere cannot be cancelled from a stale page', async ({ page, request }) => {
+    const { admin, player, court } = await arrange(request);
+    const ball = await makeItem(request, admin, court, 'Ball', 5, 100);
+    const id = await placeOrder(request, player, court, ball, 2);
+
+    await openCourtOrders(page, admin, court);
+    await expect(courtOrders(page)).toHaveCount(1);
+    expect((await call(request, `/orders/${id}/status`, admin, 'PATCH', { status: 'picked_up' })).status()).toBe(200);
+    page.once('dialog', dialog => dialog.accept());
+    await courtOrders(page).getByRole('button', { name: 'Cancel order' }).click();
+    await expect(page.getByRole('alert')).toContainText('Order is already picked up');
+    await expect(ordersSection(page)).toContainText('No orders are waiting for pickup.');
+    expect(await stock(request, player, court, ball)).toBe(3);
 });
