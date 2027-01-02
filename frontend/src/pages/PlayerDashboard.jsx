@@ -586,6 +586,7 @@ export default function PlayerDashboard() {
               court={court}
               locationLabel={matchCityOption(cityOptions, court.location)}
               onBook={() => handleSelectCourt(court)}
+              shopPath={`/player/courts/${court.id}/shop`}
               selected={selectedCourt?.id === court.id}
               motif={i % 2 === 0 ? 'pickleball' : 'pickle'}
             />

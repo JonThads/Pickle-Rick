@@ -24,7 +24,8 @@ async function listItems(req, res, next) {
     }
 
     const items = await Item.findItemsByCourt(courtId);
-    res.json({ items });
+    // PR-21: the shop page opens by court id alone, so it needs the court's name.
+    res.json({ court: { id: court.id, name: court.name, location: court.location }, items });
   } catch (error) {
     next(error);
   }

@@ -67,6 +67,8 @@
 ## Purchasing Rules
 
 - Players can only purchase items that are available on a specific court.
+  Each court has its own shop and its own cart; an out-of-stock item cannot
+  be added (PR-21).
 
 ## Account Deletion Rules
 

@@ -66,6 +66,17 @@ after(async () => {
     } finally { await pool.end(); }
 });
 
+// PR-21: the shop page reads the court's name from this answer.
+test('the item list names its court and holds only that court\'s items', async () => {
+    const mine = await makeItem(1);
+    const elsewhere = await makeItem(1, 100, otherCourt.id);
+    const { status, body } = await api(`/courts/${court.id}/items`, player);
+    assert.equal(status, 200);
+    assert.deepEqual(body.court, { id: court.id, name: court.name, location: court.location });
+    assert.ok(body.items.some(i => i.id === mine.id));
+    assert.ok(!body.items.some(i => i.id === elsewhere.id));
+});
+
 test('creates one order at the server price and reduces stock', async () => {
     const a = await makeItem(5, 1250.5);
     const b = await makeItem(3, 99.9);
