@@ -83,8 +83,12 @@ test('pickup: precedence 400 id, 404 order, 403 owner, 400 status, 409 state', a
     // Owner, bad status, final order: status validation comes before the state check.
     assert.equal((await patch({ status: 'bogus' })).status, 400);
     assert.equal((await patch(undefined)).status, 400);
-    assert.equal((await patch({ status: 'placed' })).status, 400);
+    assert.equal((await patch({ status: 'placed' })).status, 409, 'a final order never goes back');
     assert.equal((await patch({ status: 'picked_up' })).status, 409);
+    state.order.status = 'cancelled';
+    assert.equal((await patch({ status: 'placed' })).status, 409);
+    state.order.status = 'placed';
+    assert.deepEqual((await patch({ status: 'placed' })).body, { error: 'Order is already placed' });
     assert.equal(state.calls.length, 0, 'no update ran for any refused request');
 });
 

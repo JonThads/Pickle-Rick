@@ -117,7 +117,8 @@ async function listCourtOrders(req, res, next) {
  * Body: { "status": "picked_up" | "cancelled" }. Extra fields are ignored.
  * Check order (the approved precedence): authentication (401) and role (403)
  * run in the route; then id format 400, order exists 404, court ownership 403,
- * requested status 400, current state 409.
+ * requested status 400, current state 409. Asking for "placed" is a real status
+ * that no order can change into, so it is a refused transition: 409, not 400.
  */
 async function updateOrderStatus(req, res, next) {
   try {
@@ -137,14 +138,14 @@ async function updateOrderStatus(req, res, next) {
     if (!court) return;
 
     const status = req.body?.status;
-    if (status !== 'picked_up' && status !== 'cancelled') {
+    if (!['placed', 'picked_up', 'cancelled'].includes(status)) {
       return res.status(400).json({ error: 'status must be "picked_up" or "cancelled"' });
     }
 
     // Fast, friendly refusal. It is not what guarantees correctness: the
     // conditional UPDATE below is, because the order may change between the
     // read above and the write.
-    if (order.status !== 'placed') {
+    if (order.status !== 'placed' || status === 'placed') {
       return res.status(409).json({ error: `Order is already ${order.status.replace('_', ' ')}` });
     }
 

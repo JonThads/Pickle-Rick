@@ -14,6 +14,7 @@ import { PlayerDashboardPage } from '../pages/PlayerDashboardPage';
 //   SHOP-11-001  two tabs confirming the same cart at once create one order
 //   SHOP-12-001  a cart the browser cannot save is not ordered
 //   SHOP-13-001  "Start over" in one tab stops "Try again" in the other
+//   SHOP-17-001  a cancellation with a lost reply is reported as unconfirmed
 //   SHOP-16-001  a button pressed on an outdated page applies to the current cart
 //   SHOP-15-001  a reply cut off halfway keeps the order key, like a lost reply
 //   SHOP-14-001  a cart changed in another tab is fitted to current stock
@@ -512,6 +513,27 @@ test('SHOP-09-001: cancelling asks first, returns the stock, and the player sees
     await logIn(page, player);
     await page.getByRole('link', { name: 'My orders' }).click();
     await expect(page.getByRole('list', { name: 'My orders' }).getByRole('listitem')).toContainText('Cancelled');
+});
+
+test('SHOP-17-001: a cancellation whose reply is lost is not reported as "not updated"', async ({ page, request }) => {
+    const { admin, player, court } = await arrange(request);
+    const ball = await makeItem(request, admin, court, 'Ball', 5, 100);
+    const id = await placeOrder(request, player, court, ball, 2);
+
+    await openCourtOrders(page, admin, court);
+    await expect(courtOrders(page)).toHaveCount(1);
+    // The server cancels the order, but the page never gets the answer.
+    await page.route(`**/api/orders/${id}/status`, async (route) => {
+        if (route.request().method() !== 'PATCH') return route.continue();
+        expect((await call(request, `/orders/${id}/status`, admin, 'PATCH', { status: 'cancelled' })).status()).toBe(200);
+        await route.abort();
+    });
+    page.once('dialog', dialog => dialog.accept());
+    await courtOrders(page).getByRole('button', { name: 'Cancel order' }).click();
+    await expect(page.getByRole('alert')).toContainText('could not confirm the update');
+    await expect(page.getByRole('alert')).not.toContainText('not updated');
+    await expect(ordersSection(page)).toContainText('No orders are waiting for pickup.');
+    expect(await stock(request, player, court, ball)).toBe(5);
 });
 
 test('SHOP-10-001: an order already picked up elsewhere cannot be cancelled from a stale page', async ({ page, request }) => {

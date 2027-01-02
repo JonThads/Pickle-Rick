@@ -190,12 +190,14 @@ test('pickup: refusals leave the order unchanged, in the approved precedence', a
     assert.equal((await pickup(randomUUID(), admin, {})).status, 404, 'existence before status');
     assert.equal((await pickup(id, otherAdmin, {})).status, 403, 'ownership before status');
     assert.equal((await pickup(id, otherAdmin)).status, 403);
-    for (const body of [{}, { status: 'placed' }, { status: 'bogus' }, { status: 5 }]) {
+    for (const body of [{}, { status: 'bogus' }, { status: 5 }, { status: ['placed'] }]) {
         assert.equal((await pickup(id, admin, body)).status, 400, JSON.stringify(body));
     }
     assert.equal((await stored(id)).status, 'placed');
+    assert.equal((await pickup(id, admin, { status: 'placed' })).status, 409, 'nothing changes into placed');
     const cancelled = await seedOrder({ status: 'cancelled' });
     assert.equal((await pickup(cancelled, admin)).status, 409);
+    assert.equal((await pickup(cancelled, admin, { status: 'placed' })).status, 409);
     assert.equal((await pickup(cancelled, admin, { status: 'bogus' })).status, 400, 'status checked before state');
     assert.equal((await stored(cancelled)).status, 'cancelled');
 });

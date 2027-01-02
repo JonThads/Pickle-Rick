@@ -58,7 +58,11 @@ export default function CourtOrders({ courtId, onStockReturned }) {
     try {
       await api.updateOrderStatus(order.id, status, token);
     } catch (err) {
-      setActionError(err.message);
+      // Only a refusal (4xx) proves nothing changed; a lost reply or 5xx does not.
+      const refused = err.status >= 400 && err.status < 500;
+      setActionError(refused
+        ? `The order was not updated: ${err.message}`
+        : 'We could not confirm the update. Use Refresh orders and check its status before trying again.');
     }
     setBusyId(null);
     // Reload after a failure too: the order may have changed elsewhere, or the
@@ -93,7 +97,7 @@ export default function CourtOrders({ courtId, onStockReturned }) {
       </div>
 
       {loadError && <p role="alert" className="error-banner">Couldn't load orders ({loadError}). Use Refresh orders to try again.</p>}
-      {actionError && <p role="alert" className="error-banner">The order was not updated: {actionError}</p>}
+      {actionError && <p role="alert" className="error-banner">{actionError}</p>}
       {!orders && !loadError && <p style={MUTED}>Loading orders…</p>}
       {orders && shown.length === 0 && <p style={MUTED}>{filter.empty}</p>}
       {shown.length > 0 && (
