@@ -148,4 +148,6 @@ export const api = {
       body: { courtId, items: lines },
       token,
     }),
+  // PR-22 / FR-16: the player's own orders (the server reads the token).
+  listMyOrders: (token) => request('/api/orders/mine', { token }),
 };

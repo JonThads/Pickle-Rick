@@ -17,6 +17,9 @@ import { PlayerDashboardPage } from '../pages/PlayerDashboardPage';
 //   SHOP-16-001  a button pressed on an outdated page applies to the current cart
 //   SHOP-15-001  a reply cut off halfway keeps the order key, like a lost reply
 //   SHOP-14-001  a cart changed in another tab is fitted to current stock
+// PR-22 (BR-07, FR-19, UC-08): the player's order history.
+//   SHOP-06-001  empty state; own orders only, newest first, with the price paid and status
+//   SHOP-07-001  a failed load says so and can be retried
 //
 // Every test owns its accounts and deletes them in afterEach (the admin last, which
 // removes the courts, items and orders with it).
@@ -250,6 +253,51 @@ test('SHOP-05-001: the cart survives a reload and is separate per court and per 
     await logIn(page, neighbour);
     await openShop(page, court);
     await expect(cart(page)).toContainText('Your cart is empty.');
+});
+
+test('SHOP-06-001: My orders shows own orders, newest first, with the price paid and the status', async ({ page, request }) => {
+    const { location, admin, player, court } = await arrange(request);
+    const rival = await register(request, 'player', location);
+    const ball = await makeItem(request, admin, court, 'Ball', 9, 99.9);
+    const order = async (who: Account, quantity: number) => {
+        const response = await call(request, '/orders', who, 'POST', { courtId: court.id, items: [{ itemId: ball.id, quantity }] }, { 'Idempotency-Key': randomUUID() });
+        expect(response.status()).toBe(201);
+        return (await response.json()).order.id as string;
+    };
+
+    await logIn(page, player);
+    await page.getByRole('link', { name: 'My orders' }).click();
+    await expect(page.getByText('No orders yet.')).toBeVisible();
+
+    const first = await order(player, 1);
+    await order(player, 2);
+    await order(rival, 4);
+    // A later price change must not rewrite what was paid.
+    expect((await call(request, `/courts/${court.id}/items/${ball.id}`, admin, 'PATCH', { pricePhp: 500 })).status()).toBe(200);
+    expect((await call(request, `/orders/${first}/status`, admin, 'PATCH', { status: 'picked_up' })).status()).toBe(200);
+
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    const cards = page.getByRole('list', { name: 'My orders' }).getByRole('listitem');
+    await expect(cards).toHaveCount(2);
+    await expect(cards.nth(0)).toContainText(court.name);
+    await expect(cards.nth(0)).toContainText(`2 × ${ball.name}`);
+    await expect(cards.nth(0)).toContainText('₱99.90 each');
+    await expect(cards.nth(0)).toContainText('₱199.80');
+    await expect(cards.nth(0)).toContainText('Placed');
+    await expect(cards.nth(1)).toContainText('₱99.90');
+    await expect(cards.nth(1)).toContainText('Picked up');
+});
+
+test('SHOP-07-001: when orders cannot be loaded, the player is told and can try again', async ({ page, request }) => {
+    const { player } = await arrange(request);
+    await logIn(page, player);
+    await page.route('**/api/orders/mine', route => route.abort());
+    await page.getByRole('link', { name: 'My orders' }).click();
+    await expect(page.getByRole('alert')).toContainText("Couldn't load your orders");
+    await page.unroute('**/api/orders/mine');
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await expect(page.getByText('No orders yet.')).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 // Opens a second tab that never hears about changes made in the first one: the
