@@ -7,12 +7,15 @@
 //
 // Kept free of React so the rules can be tested with `node --test`.
 //
-// Cart shape: { lines: [{ itemId, quantity }], pending: null | { key, lines } }.
-// `pending` is a checkout that was sent but not yet answered for certain. Its
-// key is stored BEFORE sending, so a lost reply, a reload or a second tab sends
-// the same Idempotency-Key again and can never create a second order.
+// Cart shape: { key, lines: [{ itemId, quantity }], pending }.
+//   key      The Idempotency-Key this exact cart is ordered with. It is created
+//            and saved together with the lines, never at checkout, so two tabs, a
+//            reload or a retry can only send the SAME key and the server creates
+//            one order. Any change to the lines makes a new key.
+//   pending  True from just before the checkout is sent until its result is
+//            certain. Until then the cart is locked.
 
-const EMPTY = { lines: [], pending: null };
+const EMPTY = { key: null, lines: [], pending: false };
 
 function cleanLines(lines) {
   if (!Array.isArray(lines)) return [];
@@ -30,11 +33,8 @@ export function parseCart(raw) {
   try {
     const value = JSON.parse(raw);
     const lines = cleanLines(value?.lines);
-    const pendingLines = cleanLines(value?.pending?.lines);
-    const pending = typeof value?.pending?.key === 'string' && pendingLines.length > 0
-      ? { key: value.pending.key, lines: pendingLines }
-      : null;
-    return { lines, pending };
+    if (lines.length === 0 || typeof value.key !== 'string' || !value.key) return EMPTY;
+    return { key: value.key, lines, pending: value.pending === true };
   } catch {
     return EMPTY;
   }
@@ -42,62 +42,62 @@ export function parseCart(raw) {
 
 export const cartStorageKey = (playerId, courtId) => `pickleRickCart:${playerId}:${courtId}`;
 
-/** Reads and writes one cart; falls back to memory when the browser blocks storage. */
-export function createCartStore(storage, key) {
-  let memory = EMPTY;
-  let blocked = false;
+/** Reads and writes one cart. `newKey` is replaceable for tests. */
+export function createCartStore(storage, storageKey, newKey = newCheckoutKey) {
+  // Shown when the browser refuses to save; such a cart can be seen but not ordered.
+  let unsaved = null;
+
+  function write(cart) {
+    try {
+      if (cart.lines.length === 0) storage.removeItem(storageKey);
+      else storage.setItem(storageKey, JSON.stringify(cart));
+      unsaved = null;
+    } catch {
+      unsaved = cart;
+    }
+    return cart;
+  }
+
   const store = {
-    key,
+    storageKey,
     read() {
-      if (blocked) return memory;
+      if (unsaved) return unsaved;
       try {
-        return parseCart(storage.getItem(key));
+        return parseCart(storage.getItem(storageKey));
       } catch {
-        return memory;
+        return EMPTY;
       }
     },
-    write(cart) {
-      memory = cart;
-      try {
-        if (cart.lines.length === 0 && !cart.pending) storage.removeItem(key);
-        else storage.setItem(key, JSON.stringify(cart));
-        blocked = false;
-      } catch {
-        blocked = true;
-      }
-      return cart;
+    /** Replaces the lines. A different cart is a different order, so it gets a new key. */
+    edit(lines) {
+      return write(lines.length === 0 ? EMPTY : { key: newKey(), lines, pending: false });
     },
     /**
-     * The checkout to send: the unanswered one if there is one, otherwise a new
-     * one for `reviewedLines`. Returns null when the stored cart is no longer
-     * what the player reviewed (another tab changed or ordered it).
+     * Locks the cart the player is looking at (`shownKey`) for sending.
+     * Returns { cart }, or { problem }:
+     *   'changed'    the stored cart is another one now (edited, ordered or
+     *                discarded in another tab), so it was never confirmed;
+     *   'not-saved'  the browser did not save it. After a lost reply and a reload
+     *                the key would be gone, so nothing may be sent.
      */
-    beginCheckout(reviewedLines, newKey) {
+    beginCheckout(shownKey) {
       const cart = store.read();
-      if (cart.pending) return cart.pending;
-      if (cart.lines.length === 0 || !sameLines(cart.lines, reviewedLines)) return null;
-      const pending = { key: newKey(), lines: cart.lines };
-      store.write({ ...cart, pending });
-      return pending;
+      if (!cart.key || cart.key !== shownKey) return { problem: 'changed' };
+      const locked = write({ ...cart, pending: true });
+      return unsaved ? { problem: 'not-saved' } : { cart: locked };
     },
     /**
-     * Ends the checkout `key`. Ordered: the cart is emptied. Refused: the cart
-     * is kept so it can be corrected. Ignored if another tab already ended it,
-     * so a late reply cannot wipe a newer cart.
+     * Ends the checkout of cart `key`. Ordered: the cart is emptied. Refused: it
+     * is unlocked so it can be corrected. Ignored if the stored cart is another
+     * one, so a late reply cannot wipe a newer cart.
      */
     finishCheckout(key, ordered) {
       const cart = store.read();
-      if (cart.pending?.key !== key) return cart;
-      return store.write(ordered ? EMPTY : { lines: cart.lines, pending: null });
+      if (cart.key !== key) return cart;
+      return write(ordered ? EMPTY : { ...cart, pending: false });
     },
   };
   return store;
-}
-
-export function sameLines(a, b) {
-  if (a.length !== b.length) return false;
-  const quantities = new Map(a.map((line) => [line.itemId, line.quantity]));
-  return b.every((line) => quantities.get(line.itemId) === line.quantity);
 }
 
 export const quantityOf = (lines, itemId) => lines.find((line) => line.itemId === itemId)?.quantity ?? 0;

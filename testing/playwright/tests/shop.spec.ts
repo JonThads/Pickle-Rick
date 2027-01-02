@@ -11,6 +11,10 @@ import { PlayerDashboardPage } from '../pages/PlayerDashboardPage';
 //   SHOP-03-001  a lost reply: trying again, also after a reload, keeps one order
 //   SHOP-04-001  stock sold meanwhile is reported, and the order is refused or corrected
 //   SHOP-05-001  the cart survives a reload and is separate per court and player
+//   SHOP-11-001  two tabs confirming the same cart at once create one order
+//   SHOP-12-001  a cart the browser cannot save is not ordered
+//   SHOP-13-001  "Start over" in one tab stops "Try again" in the other
+//   SHOP-14-001  a cart changed in another tab is fitted to current stock
 //
 // Every test owns its accounts and deletes them in afterEach (the admin last, which
 // removes the courts, items and orders with it).
@@ -244,4 +248,99 @@ test('SHOP-05-001: the cart survives a reload and is separate per court and per 
     await logIn(page, neighbour);
     await openShop(page, court);
     await expect(cart(page)).toContainText('Your cart is empty.');
+});
+
+// Opens a second tab that never hears about changes made in the first one: the
+// moment before the browser delivers its storage event, held open.
+async function openDeafTab(page: Page, court: Court) {
+    const tab = await page.context().newPage();
+    await tab.addInitScript(() => window.addEventListener('storage', e => e.stopImmediatePropagation(), true));
+    await openShop(tab, court);
+    return tab;
+}
+
+test('SHOP-11-001: two tabs confirming the same cart at the same moment create one order', async ({ page, request }) => {
+    const { admin, player, court } = await arrange(request);
+    const ball = await makeItem(request, admin, court, 'Ball', 5, 100);
+    await logIn(page, player);
+    await openShop(page, court);
+    await add(page, ball).click();
+    const second = await openDeafTab(page, court);
+    for (const tab of [page, second]) await cart(tab).getByRole('button', { name: 'Review order' }).click();
+
+    // Hold the first request until the second has been sent, so both are in flight.
+    const keys: string[] = [];
+    let bothSent = () => {};
+    const gate = new Promise<void>(resolve => { bothSent = resolve; });
+    await page.context().route('**/api/orders', async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        keys.push(route.request().headers()['idempotency-key']);
+        if (keys.length === 2) bothSent();
+        await gate;
+        await route.continue();
+    });
+    await cart(page).getByRole('button', { name: 'Place order' }).click();
+    await cart(second).getByRole('button', { name: 'Place order' }).click();
+    for (const tab of [page, second]) await expect(cart(tab).getByRole('heading', { name: 'Order placed' })).toBeVisible();
+
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+    expect(await orders(request, player)).toHaveLength(1);
+    expect(await stock(request, player, court, ball)).toBe(4);
+});
+
+test('SHOP-12-001: when the browser cannot save the cart, the order is not sent', async ({ page, request }) => {
+    const { admin, player, court } = await arrange(request);
+    const ball = await makeItem(request, admin, court, 'Ball', 5, 100);
+    await logIn(page, player);
+    await openShop(page, court);
+    await add(page, ball).click();
+    await cart(page).getByRole('button', { name: 'Review order' }).click();
+    await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+    await cart(page).getByRole('button', { name: 'Place order' }).click();
+    await expect(page.getByRole('alert')).toContainText('could not save the cart, so the order was not sent');
+    expect(await orders(request, player)).toHaveLength(0);
+});
+
+test('SHOP-13-001: "Start over" in one tab stops "Try again" in another', async ({ page, request }) => {
+    const { admin, player, court } = await arrange(request);
+    const ball = await makeItem(request, admin, court, 'Ball', 5, 100);
+    await logIn(page, player);
+    await openShop(page, court);
+    await add(page, ball).click();
+    await cart(page).getByRole('button', { name: 'Review order' }).click();
+    await page.route('**/api/orders', route => (route.request().method() === 'POST' ? route.abort() : route.continue()));
+    await cart(page).getByRole('button', { name: 'Place order' }).click();
+    await expect(cart(page).getByRole('button', { name: 'Start over' })).toBeVisible();
+
+    const second = await openDeafTab(page, court);
+    await expect(cart(second).getByRole('button', { name: 'Try again' })).toBeVisible();
+    page.once('dialog', dialog => dialog.accept());
+    await cart(page).getByRole('button', { name: 'Start over' }).click();
+    await expect(cart(page).getByRole('heading', { name: 'Your cart' })).toBeVisible();
+
+    await cart(second).getByRole('button', { name: 'Try again' }).click();
+    await expect(second.getByRole('alert')).toContainText('Your cart changed in another tab');
+    expect(await orders(request, player)).toHaveLength(0);
+});
+
+test('SHOP-14-001: a cart changed in another tab is shown only as far as stock allows', async ({ page, request }) => {
+    const { admin, player, court } = await arrange(request);
+    const ball = await makeItem(request, admin, court, 'Ball', 5, 100);
+    await logIn(page, player);
+    await openShop(page, court); // still shows 5 left below
+    expect((await call(request, `/courts/${court.id}/items/${ball.id}`, admin, 'PATCH', { quantity: 2 })).status()).toBe(200);
+    const second = await page.context().newPage();
+    await openShop(second, court);
+    await expect(second.getByRole('listitem').filter({ hasText: ball.name })).toContainText('2 left');
+
+    await add(page, ball).click();
+    const more = page.getByRole('button', { name: `Add one more ${ball.name}` });
+    await more.click();
+    await expect(inCart(second, ball)).toHaveText('2');
+    await more.click();
+    // The second tab lowers the cart to the real stock, and the first tab follows.
+    await expect(cart(second)).toContainText(`Only 2 of ${ball.name} left`);
+    await expect(inCart(second, ball)).toHaveText('2');
+    await expect(inCart(page, ball)).toHaveText('2');
 });
