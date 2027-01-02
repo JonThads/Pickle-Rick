@@ -227,7 +227,8 @@ export default function AdminCourtDetail() {
           );
         })}
 
-        <CourtOrders courtId={courtId} onStockReturned={loadItems} />
+        {/* `court` is set only for a court this admin owns; others get one error above. */}
+        {court && <CourtOrders courtId={courtId} onStockReturned={loadItems} />}
 
         <h3 className="section-divider" style={{ marginTop: '2.5rem', paddingTop: '2rem' }}>Inventory</h3>
         <div className="inventory-grid" style={{ marginBottom: '1.5rem' }}>
