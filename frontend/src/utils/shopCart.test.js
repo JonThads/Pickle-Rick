@@ -102,10 +102,21 @@ test('a cart that could not be saved is never sent (ARG-02, F2)', () => {
   const full = { ...storage, setItem() { throw new Error('quota'); } };
   const store = createCartStore(full, 'k');
   assert.deepEqual(store.beginCheckout(key), { problem: 'not-saved' });
+  assert.deepEqual(store.read(), { key, lines: one, pending: false }, 'not shown as sent (QA-02)');
   const edited = store.edit(two);
   assert.deepEqual(store.read().lines, two, 'still shown');
   assert.deepEqual(store.beginCheckout(edited.key), { problem: 'not-saved' });
+  assert.deepEqual(store.read(), { ...edited, pending: false });
   assert.equal(createCartStore(storage, 'k').read().key, key, 'after a reload the saved cart keeps its key');
+});
+
+test('a retry needs no new save: the cart is already stored as sent', () => {
+  const storage = fakeStorage();
+  const first = createCartStore(storage, 'k');
+  const { key } = first.edit(one);
+  first.beginCheckout(key);
+  const full = { ...storage, setItem() { throw new Error('quota'); } };
+  assert.equal(createCartStore(full, 'k').beginCheckout(key).cart.key, key);
 });
 
 test('a cart changed, ordered or discarded in another tab is not sent (F3)', () => {
