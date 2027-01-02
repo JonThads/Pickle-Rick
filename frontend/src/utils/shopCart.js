@@ -44,16 +44,27 @@ export const cartStorageKey = (playerId, courtId) => `pickleRickCart:${playerId}
 
 /** Reads and writes one cart. `newKey` is replaceable for tests. */
 export function createCartStore(storage, storageKey, newKey = newCheckoutKey) {
-  // Shown when the browser refuses to save; such a cart can be seen but not ordered.
+  // { cart, base } while the browser refuses to save. Such a cart is shown but
+  // cannot be ordered. `base` is what storage held when it was last in step with
+  // this tab: if that changes, another tab saved a newer cart and ours is dropped.
   let unsaved = null;
 
+  function readRaw() {
+    try {
+      return storage.getItem(storageKey);
+    } catch {
+      return null;
+    }
+  }
+
   function write(cart) {
+    const base = unsaved ? unsaved.base : readRaw();
     try {
       if (cart.lines.length === 0) storage.removeItem(storageKey);
       else storage.setItem(storageKey, JSON.stringify(cart));
       unsaved = null;
     } catch {
-      unsaved = cart;
+      unsaved = { cart, base };
     }
     return cart;
   }
@@ -61,12 +72,10 @@ export function createCartStore(storage, storageKey, newKey = newCheckoutKey) {
   const store = {
     storageKey,
     read() {
-      if (unsaved) return unsaved;
-      try {
-        return parseCart(storage.getItem(storageKey));
-      } catch {
-        return EMPTY;
-      }
+      const raw = readRaw();
+      if (unsaved && unsaved.base === raw) return unsaved.cart;
+      unsaved = null;
+      return parseCart(raw);
     },
     /** Replaces the lines. A different cart is a different order, so it gets a new key. */
     edit(lines) {
@@ -103,6 +112,15 @@ export function createCartStore(storage, storageKey, newKey = newCheckoutKey) {
   };
   return store;
 }
+
+/**
+ * Items the shop can sell. Prices are checked when an item is saved, but one
+ * stored before that check must not break the page for every player.
+ */
+export const sellableItems = (items) => items.filter((item) => /^\d+(\.\d+)?$/.test(String(item.price_php)));
+
+/** A photo this app serves itself, or null: outside addresses could track players. */
+export const ownPhoto = (url) => (/^\/uploads\/[\w-][\w.-]*$/.test(url ?? '') ? url : null);
 
 export const quantityOf = (lines, itemId) => lines.find((line) => line.itemId === itemId)?.quantity ?? 0;
 

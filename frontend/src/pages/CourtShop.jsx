@@ -10,12 +10,15 @@ import {
   cartStorageKey,
   createCartStore,
   isCheckoutUncertain,
+  ownPhoto,
   priceCart,
   quantityOf,
   reconcile,
+  sellableItems,
   setQuantity,
 } from '../utils/shopCart.js';
 
+const PHOTO_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 const MUTED = { color: 'var(--color-ink-muted)' };
 
 /**
@@ -54,13 +57,14 @@ function Shop({ courtId, playerId, token }) {
     try {
       const data = await api.listItems(courtId, token);
       if (!gate.isCurrent(run)) return null;
+      const sellable = sellableItems(data.items);
       setCourt(data.court);
-      setItems(data.items);
+      setItems(sellable);
       setLoadError(null);
       let current = store.read();
       // An unanswered checkout must be repeated exactly as it was sent.
       if (!current.pending) {
-        const fitted = reconcile(current.lines, data.items);
+        const fitted = reconcile(current.lines, sellable);
         if (fitted.changes.length > 0) {
           current = store.edit(fitted.lines);
           setChanges(fitted.changes);
@@ -98,13 +102,19 @@ function Shop({ courtId, playerId, token }) {
     if (reviewing || placedOrder) panelRef.current?.focus();
   }, [reviewing, placedOrder]);
 
-  function changeQuantity(item, quantity) {
-    // Start from storage, not from state, so another tab's change is kept.
-    const current = store.read();
-    setCart(current.pending
-      ? current
-      : store.edit(reconcile(setQuantity(current.lines, item, quantity), items).lines));
-    setChanges([]);
+  /** `step` is +1 or -1. It is applied to the stored cart, not to the number on
+      screen, which may be older than a change made in another tab. */
+  function changeQuantity(item, step) {
+    let current = store.read();
+    let notes = [];
+    if (!current.pending) {
+      const wanted = setQuantity(current.lines, item, quantityOf(current.lines, item.id) + step);
+      const fitted = reconcile(wanted, items);
+      current = store.edit(fitted.lines);
+      notes = fitted.changes;
+    }
+    setCart(current);
+    setChanges(notes);
     setPlacedOrder(null);
   }
 
@@ -192,7 +202,7 @@ function Shop({ courtId, playerId, token }) {
                 index={i}
                 inCart={quantityOf(cart.lines, item.id)}
                 locked={locked}
-                onChange={(quantity) => changeQuantity(item, quantity)}
+                onStep={(step) => changeQuantity(item, step)}
               />
             ))}
           </ul>
@@ -237,12 +247,13 @@ function Shop({ courtId, playerId, token }) {
   );
 }
 
-function ShopItem({ item, index, inCart, locked, onChange }) {
+function ShopItem({ item, index, inCart, locked, onStep }) {
   const soldOut = item.quantity < 1;
+  const photo = ownPhoto(item.photo_url);
   return (
     <li className={`card motif-card shop-item${soldOut ? ' sold-out' : ''}`}>
-      <div className="item-photo-slot" style={item.photo_url ? { backgroundImage: `url(${JSON.stringify(item.photo_url)})` } : undefined}>
-        {!item.photo_url && 'Item photo'}
+      <div className="item-photo-slot" style={photo ? { backgroundImage: `url(${PHOTO_BASE}${photo})` } : undefined}>
+        {!photo && 'Item photo'}
       </div>
       <div className="shop-item-body">
         {index % 2 === 0
@@ -254,14 +265,14 @@ function ShopItem({ item, index, inCart, locked, onChange }) {
           ₱{Number(item.price_php).toFixed(2)} · {soldOut ? 'Out of stock' : `${item.quantity} left`}
         </p>
         {inCart === 0 ? (
-          <button type="button" disabled={locked || soldOut} aria-label={`Add ${item.name} to cart`} onClick={() => onChange(1)}>
+          <button type="button" disabled={locked || soldOut} aria-label={`Add ${item.name} to cart`} onClick={() => onStep(1)}>
             {soldOut ? 'Out of stock' : 'Add to cart'}
           </button>
         ) : (
           <div className="shop-stepper">
-            <button type="button" className="secondary" disabled={locked} aria-label={`Remove one ${item.name}`} onClick={() => onChange(inCart - 1)}>−</button>
+            <button type="button" className="secondary" disabled={locked} aria-label={`Remove one ${item.name}`} onClick={() => onStep(-1)}>−</button>
             <span aria-label={`${item.name} in cart`}>{inCart}</span>
-            <button type="button" className="secondary" disabled={locked || inCart >= item.quantity} aria-label={`Add one more ${item.name}`} onClick={() => onChange(inCart + 1)}>+</button>
+            <button type="button" className="secondary" disabled={locked || inCart >= item.quantity} aria-label={`Add one more ${item.name}`} onClick={() => onStep(1)}>+</button>
           </div>
         )}
       </div>

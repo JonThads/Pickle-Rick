@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cartStorageKey, createCartStore, isCheckoutUncertain, newCheckoutKey, parseCart,
-  priceCart, reconcile, setQuantity,
+  ownPhoto, priceCart, reconcile, sellableItems, setQuantity,
 } from './shopCart.js';
 
 const ball = { id: 'ball', name: 'Ball', quantity: 3, price_php: '0.10' };
@@ -108,6 +108,41 @@ test('a cart that could not be saved is never sent (ARG-02, F2)', () => {
   assert.deepEqual(store.beginCheckout(edited.key), { problem: 'not-saved' });
   assert.deepEqual(store.read(), { ...edited, pending: false });
   assert.equal(createCartStore(storage, 'k').read().key, key, 'after a reload the saved cart keeps its key');
+});
+
+test('an unsaved cart never overwrites what another tab saved meanwhile (M1)', () => {
+  const storage = fakeStorage();
+  let full = false;
+  const flaky = { ...storage, setItem(k, v) { if (full) throw new Error('quota'); storage.setItem(k, v); } };
+  const a = createCartStore(flaky, 'k');
+  a.edit(one);
+  full = true;
+  const mine = a.edit(two); // shown in tab A only
+  a.edit(two);
+  assert.deepEqual(a.read().lines, two);
+  full = false;
+  const b = createCartStore(storage, 'k');
+  const theirs = b.edit([{ itemId: 'paddle', quantity: 1 }]);
+  b.beginCheckout(theirs.key);
+  assert.deepEqual(a.beginCheckout(mine.key), { problem: 'changed' });
+  assert.deepEqual(a.read(), { ...theirs, pending: true });
+  assert.deepEqual(b.read(), { ...theirs, pending: true }, 'the sent cart and its key survive');
+});
+
+test('an unusable stored price hides the item instead of breaking the shop (ARG-01)', () => {
+  const bad = ['NaN', '-0.01', null, 'x', 'Infinity'].map((price_php, i) => ({ id: `bad${i}`, name: 'Bad', quantity: 1, price_php }));
+  const shown = sellableItems([ball, ...bad, { ...ball, id: 'free', price_php: '0.00' }]);
+  assert.deepEqual(shown.map((i) => i.id), ['ball', 'free']);
+  const fitted = reconcile([{ itemId: 'bad0', quantity: 1 }], shown);
+  assert.equal(fitted.changes.length, 1);
+  assert.equal(priceCart(fitted.lines, shown).total, '0.00');
+});
+
+test('only photos served by this app are loaded (ARG-02)', () => {
+  assert.equal(ownPhoto('/uploads/ball-1.png'), '/uploads/ball-1.png');
+  for (const url of ['https://x.example/a.png', '//x.example/a.png', '/uploads/../a.png', '/uploads//x', 'data:image/png,1', '', null, undefined]) {
+    assert.equal(ownPhoto(url), null);
+  }
 });
 
 test('a retry needs no new save: the cart is already stored as sent', () => {
