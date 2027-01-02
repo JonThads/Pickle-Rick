@@ -10,8 +10,8 @@
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
-async function request(path, { method = 'GET', body, auth = true, token: explicitToken } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
+async function request(path, { method = 'GET', body, auth = true, token: explicitToken, headers: extraHeaders } = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extraHeaders };
 
   if (auth) {
     // An explicit token pins the request to one login session (PR-33): a tab
@@ -29,7 +29,13 @@ async function request(path, { method = 'GET', body, auth = true, token: explici
 
   if (res.status === 204) return {};
 
-  const data = await res.json().catch(() => ({}));
+  // A success whose body was cut off or unreadable is NOT a success: the caller
+  // would act on data it never got (PR-21: clear the cart without an order). It
+  // is reported without a status, like a lost reply, so the outcome is unknown.
+  const data = await res.json().catch(() => {
+    if (res.ok) throw new Error("The server's reply was incomplete");
+    return {};
+  });
 
   if (!res.ok) {
     const err = new Error(data.error || `Request failed with status ${res.status}`);
@@ -125,11 +131,21 @@ export const api = {
   markAllNotificationsRead: (token) =>
     request('/api/notifications/read-all', { method: 'PATCH', token }),
 
-  listItems: (courtId) => request(`/api/courts/${courtId}/items`),
+  listItems: (courtId, token) => request(`/api/courts/${courtId}/items`, { token }),
   createItem: (courtId, payload) =>
     request(`/api/courts/${courtId}/items`, { method: 'POST', body: payload }),
   updateItem: (courtId, itemId, payload) =>
     request(`/api/courts/${courtId}/items/${itemId}`, { method: 'PATCH', body: payload }),
   deleteItem: (courtId, itemId) =>
     request(`/api/courts/${courtId}/items/${itemId}`, { method: 'DELETE' }),
+
+  // PR-21 / FR-17: `checkout` = { key, lines } from utils/shopCart.js. Sending
+  // the same key again returns the first order instead of creating another.
+  checkout: (courtId, { key, lines }, token) =>
+    request('/api/orders', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: { courtId, items: lines },
+      token,
+    }),
 };

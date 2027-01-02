@@ -130,7 +130,7 @@ effectively pre-agreed. Needs:
   add it back to `frontend`'s `depends_on`
 
 ### Frontend — missing pages/flows
-- [ ] Player-facing shop: browse a court's items, cart, checkout (BR-07)
+- [x] Player-facing shop: browse a court's items, cart, checkout (BR-07, PR-21)
 - [ ] Player order history / pickup status
 - [ ] Wire up `AdminReports.jsx` to real data once analytics-python exists
   (currently a "Coming soon" placeholder — intentionally not faked)

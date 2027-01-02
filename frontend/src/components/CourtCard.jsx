@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import CourtLinePattern from './CourtLinePattern.jsx';
 import PickleballWatermark from './PickleballWatermark.jsx';
 import PickleWatermark from './PickleWatermark.jsx';
@@ -49,8 +50,9 @@ function BrineGauge({ bookedHours, totalHours }) {
  * instead of the Book button (the mockup's expanded-court state).
  * `locationLabel`: the city as the picker spells it (PR-136), so every card
  * shows one spelling; falls back to the court's stored location.
+ * `shopPath`: when set, links to the court's shop (PR-21, BR-07).
  */
-export default function CourtCard({ court, bookedHours = 0, totalHours = 12, onBook, motif = 'pickleball', selected = false, locationLabel }) {
+export default function CourtCard({ court, bookedHours = 0, totalHours = 12, onBook, motif = 'pickleball', selected = false, locationLabel, shopPath }) {
   return (
     <div className="card motif-card" style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
       {motif === 'pickle' ? <PickleWatermark size={60} rotation={14} opacity={0.12} corner="top-right" /> : <CourtLinePattern />}
@@ -69,6 +71,8 @@ export default function CourtCard({ court, bookedHours = 0, totalHours = 12, onB
           </span>
         </p>
       </div>
+
+      {shopPath && <Link className="button-link" to={shopPath} aria-label={`Shop at ${court.name}`}>Shop</Link>}
 
       {onBook && (selected ? (
         <span
