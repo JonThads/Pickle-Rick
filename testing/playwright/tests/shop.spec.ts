@@ -14,6 +14,7 @@ import { PlayerDashboardPage } from '../pages/PlayerDashboardPage';
 //   SHOP-11-001  two tabs confirming the same cart at once create one order
 //   SHOP-12-001  a cart the browser cannot save is not ordered
 //   SHOP-13-001  "Start over" in one tab stops "Try again" in the other
+//   SHOP-16-001  a button pressed on an outdated page applies to the current cart
 //   SHOP-15-001  a reply cut off halfway keeps the order key, like a lost reply
 //   SHOP-14-001  a cart changed in another tab is fitted to current stock
 //
@@ -352,6 +353,22 @@ test('SHOP-13-001: "Start over" in one tab stops "Try again" in another', async 
     await cart(second).getByRole('button', { name: 'Try again' }).click();
     await expect(second.getByRole('alert')).toContainText('Your cart changed in another tab');
     expect(await orders(request, player)).toHaveLength(0);
+});
+
+test('SHOP-16-001: pressing minus on an outdated tab lowers the current quantity, never raises it', async ({ page, request }) => {
+    const { admin, player, court } = await arrange(request);
+    const ball = await makeItem(request, admin, court, 'Ball', 5, 100);
+    await logIn(page, player);
+    await openShop(page, court);
+    await add(page, ball).click();
+    for (let i = 0; i < 4; i++) await page.getByRole('button', { name: `Add one more ${ball.name}` }).click();
+    const outdated = await openDeafTab(page, court);
+    await expect(inCart(outdated, ball)).toHaveText('5');
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: `Remove one ${ball.name}` }).click();
+    await expect(inCart(page, ball)).toHaveText('2');
+    await outdated.getByRole('button', { name: `Remove one ${ball.name}` }).click();
+    await expect(inCart(outdated, ball)).toHaveText('1');
+    await expect(inCart(page, ball)).toHaveText('1');
 });
 
 test('SHOP-14-001: a cart changed in another tab is shown only as far as stock allows', async ({ page, request }) => {
