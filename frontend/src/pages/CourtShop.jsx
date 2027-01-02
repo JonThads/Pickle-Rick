@@ -133,6 +133,8 @@ function Shop({ courtId, playerId, token }) {
     setError(null);
     try {
       const { order } = await api.checkout(courtId, checkout, token);
+      // Only a real order may clear the cart; anything else is an unknown result.
+      if (!order?.id || !Array.isArray(order.order_items)) throw new Error('No order in the reply');
       setCart(store.finishCheckout(checkout.key, true));
       setChanges([]);
       setPlacedOrder(order);

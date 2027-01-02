@@ -14,6 +14,7 @@ import { PlayerDashboardPage } from '../pages/PlayerDashboardPage';
 //   SHOP-11-001  two tabs confirming the same cart at once create one order
 //   SHOP-12-001  a cart the browser cannot save is not ordered
 //   SHOP-13-001  "Start over" in one tab stops "Try again" in the other
+//   SHOP-15-001  a reply cut off halfway keeps the order key, like a lost reply
 //   SHOP-14-001  a cart changed in another tab is fitted to current stock
 // PR-22 (BR-07, FR-19, UC-08): the player's order history.
 //   SHOP-06-001  empty state; own orders only, newest first, with the price paid and status
@@ -347,7 +348,36 @@ test('SHOP-12-001: when the browser cannot save the cart, the order is not sent'
     await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
     await cart(page).getByRole('button', { name: 'Place order' }).click();
     await expect(page.getByRole('alert')).toContainText('could not save the cart, so the order was not sent');
+    // Nothing was sent, so the cart stays editable and no uncertain order is shown.
+    await expect(cart(page).getByRole('button', { name: 'Review order' })).toBeEnabled();
+    await expect(cart(page).getByRole('heading', { name: 'We could not confirm your order' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: `Add one more ${ball.name}` })).toBeEnabled();
     expect(await orders(request, player)).toHaveLength(0);
+});
+
+test('SHOP-15-001: a reply cut off halfway is not taken for a success, and a retry keeps one order', async ({ page, request }) => {
+    const { admin, player, court } = await arrange(request);
+    const ball = await makeItem(request, admin, court, 'Ball', 5, 100);
+    await logIn(page, player);
+    await openShop(page, court);
+    await add(page, ball).click();
+    await cart(page).getByRole('button', { name: 'Review order' }).click();
+    // The server commits the order; the page gets "201 Created" and half a body.
+    await page.route('**/api/orders', async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        const key = route.request().headers()['idempotency-key'];
+        const response = await call(request, '/orders', player, 'POST', route.request().postDataJSON(), { 'Idempotency-Key': key });
+        expect(response.status()).toBe(201);
+        await route.fulfill({ status: 201, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }, body: '{"order":{"id":' });
+    });
+    await cart(page).getByRole('button', { name: 'Place order' }).click();
+    await expect(cart(page).getByRole('heading', { name: 'We could not confirm your order' })).toBeVisible();
+    await page.unroute('**/api/orders');
+    await page.reload();
+    await cart(page).getByRole('button', { name: 'Try again' }).click();
+    await expect(cart(page).getByRole('heading', { name: 'Order placed' })).toBeVisible();
+    expect(await orders(request, player)).toHaveLength(1);
+    expect(await stock(request, player, court, ball)).toBe(4);
 });
 
 test('SHOP-13-001: "Start over" in one tab stops "Try again" in another', async ({ page, request }) => {

@@ -29,7 +29,13 @@ async function request(path, { method = 'GET', body, auth = true, token: explici
 
   if (res.status === 204) return {};
 
-  const data = await res.json().catch(() => ({}));
+  // A success whose body was cut off or unreadable is NOT a success: the caller
+  // would act on data it never got (PR-21: clear the cart without an order). It
+  // is reported without a status, like a lost reply, so the outcome is unknown.
+  const data = await res.json().catch(() => {
+    if (res.ok) throw new Error("The server's reply was incomplete");
+    return {};
+  });
 
   if (!res.ok) {
     const err = new Error(data.error || `Request failed with status ${res.status}`);
