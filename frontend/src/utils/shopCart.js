@@ -83,8 +83,12 @@ export function createCartStore(storage, storageKey, newKey = newCheckoutKey) {
     beginCheckout(shownKey) {
       const cart = store.read();
       if (!cart.key || cart.key !== shownKey) return { problem: 'changed' };
+      if (cart.pending && !unsaved) return { cart }; // a retry: already saved as sent
+      const before = unsaved;
       const locked = write({ ...cart, pending: true });
-      return unsaved ? { problem: 'not-saved' } : { cart: locked };
+      if (!unsaved) return { cart: locked };
+      unsaved = before; // nothing was sent, so the cart must not look sent
+      return { problem: 'not-saved' };
     },
     /**
      * Ends the checkout of cart `key`. Ordered: the cart is emptied. Refused: it
