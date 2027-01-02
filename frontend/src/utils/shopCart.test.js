@@ -21,24 +21,26 @@ function fakeStorage() {
   };
 }
 
+const keys = () => { let n = 0; return () => `key-${++n}`; };
+
 test('each player and court has a separate cart', () => {
   const storage = fakeStorage();
-  const mine = createCartStore(storage, cartStorageKey('p1', 'c1'));
-  mine.write({ lines: [{ itemId: 'ball', quantity: 2 }], pending: null });
+  createCartStore(storage, cartStorageKey('p1', 'c1')).edit([{ itemId: 'ball', quantity: 2 }]);
   assert.equal(createCartStore(storage, cartStorageKey('p2', 'c1')).read().lines.length, 0);
   assert.equal(createCartStore(storage, cartStorageKey('p1', 'c2')).read().lines.length, 0);
   assert.equal(createCartStore(storage, cartStorageKey('p1', 'c1')).read().lines[0].quantity, 2);
 });
 
 test('damaged or edited storage never breaks the page', () => {
-  for (const raw of [null, '', '{', '[]', '5', 'null', '{"lines":{}}']) {
-    assert.deepEqual(parseCart(raw), { lines: [], pending: null });
+  const empty = { key: null, lines: [], pending: false };
+  for (const raw of [null, '', '{', '[]', '5', 'null', '{"lines":{}}', '{"lines":[{"itemId":"ball","quantity":1}]}']) {
+    assert.deepEqual(parseCart(raw), empty);
   }
-  const raw = JSON.stringify({ lines: [
+  const raw = JSON.stringify({ key: 'k', lines: [
     { itemId: 'ball', quantity: 1 }, { itemId: 'ball', quantity: 5 }, { itemId: 'x', quantity: -1 },
     { itemId: 'y', quantity: 1.5 }, { quantity: 1 }, null,
-  ], pending: { key: 7, lines: [] } });
-  assert.deepEqual(parseCart(raw), { lines: [{ itemId: 'ball', quantity: 1 }], pending: null });
+  ], pending: 'yes' });
+  assert.deepEqual(parseCart(raw), { key: 'k', lines: [{ itemId: 'ball', quantity: 1 }], pending: false });
 });
 
 test('quantities stay between zero and the stock; out-of-stock items cannot be added', () => {
@@ -67,45 +69,65 @@ test('totals are exact to the centavo', () => {
   assert.equal(priceCart([{ itemId: 'big', quantity: 2147483647 }], [big]).total, '214748364678525163.53');
 });
 
+const one = [{ itemId: 'ball', quantity: 1 }];
+const two = [{ itemId: 'ball', quantity: 2 }];
+
 test('an unanswered checkout is repeated with the same key and lines, also after a reload', () => {
   const storage = fakeStorage();
-  const lines = [{ itemId: 'ball', quantity: 2 }];
-  const store = createCartStore(storage, 'k');
-  store.write({ lines, pending: null });
-  const first = store.beginCheckout(lines, () => 'key-1');
-  const afterReload = createCartStore(storage, 'k').beginCheckout([], () => 'key-2');
-  assert.deepEqual(afterReload, first);
-  assert.deepEqual(first, { key: 'key-1', lines });
+  const store = createCartStore(storage, 'k', keys());
+  const { key } = store.edit(two);
+  const first = store.beginCheckout(key);
+  const reloaded = createCartStore(storage, 'k', keys());
+  assert.deepEqual(reloaded.read(), { key, lines: two, pending: true });
+  assert.deepEqual(reloaded.beginCheckout(key), first);
 });
 
-test('a cart changed in another tab is not ordered', () => {
-  const store = createCartStore(fakeStorage(), 'k');
-  store.write({ lines: [{ itemId: 'ball', quantity: 1 }], pending: null });
-  assert.equal(store.beginCheckout([{ itemId: 'ball', quantity: 2 }], () => 'x'), null);
-  store.write({ lines: [], pending: null });
-  assert.equal(store.beginCheckout([], () => 'x'), null);
-  assert.equal(store.read().pending, null);
+test('two tabs ordering the same cart at the same moment send one key (ARG-01, F1)', () => {
+  // Both tabs read the cart before either one writes: the worst interleaving.
+  const storage = fakeStorage();
+  const { key } = createCartStore(storage, 'k').edit(one);
+  const sent = [];
+  let nested = false;
+  const interleaved = { ...storage, setItem(k, v) {
+    if (!nested) { nested = true; sent.push(createCartStore(storage, 'k').beginCheckout(key).cart.key); }
+    storage.setItem(k, v);
+  } };
+  sent.push(createCartStore(interleaved, 'k').beginCheckout(key).cart.key);
+  assert.deepEqual(sent, [key, key]);
+});
+
+test('a cart that could not be saved is never sent (ARG-02, F2)', () => {
+  const storage = fakeStorage();
+  const { key } = createCartStore(storage, 'k').edit(one);
+  const full = { ...storage, setItem() { throw new Error('quota'); } };
+  const store = createCartStore(full, 'k');
+  assert.deepEqual(store.beginCheckout(key), { problem: 'not-saved' });
+  const edited = store.edit(two);
+  assert.deepEqual(store.read().lines, two, 'still shown');
+  assert.deepEqual(store.beginCheckout(edited.key), { problem: 'not-saved' });
+  assert.equal(createCartStore(storage, 'k').read().key, key, 'after a reload the saved cart keeps its key');
+});
+
+test('a cart changed, ordered or discarded in another tab is not sent (F3)', () => {
+  const store = createCartStore(fakeStorage(), 'k', keys());
+  const shown = store.edit(one);
+  store.beginCheckout(shown.key);
+  store.edit(one); // "Start over" in another tab: same lines, new key
+  assert.deepEqual(store.beginCheckout(shown.key), { problem: 'changed' });
+  store.edit([]);
+  assert.deepEqual(store.beginCheckout(shown.key), { problem: 'changed' });
+  assert.deepEqual(store.beginCheckout(null), { problem: 'changed' });
 });
 
 test('finishing empties the cart, a refusal keeps it, and a late reply cannot touch a newer cart', () => {
-  const store = createCartStore(fakeStorage(), 'k');
-  const lines = [{ itemId: 'ball', quantity: 1 }];
-  store.write({ lines, pending: null });
-  store.beginCheckout(lines, () => 'a');
-  assert.deepEqual(store.finishCheckout('a', false), { lines, pending: null });
-  store.beginCheckout(lines, () => 'b');
-  assert.deepEqual(store.finishCheckout('b', true), { lines: [], pending: null });
-  store.write({ lines, pending: null });
-  assert.deepEqual(store.finishCheckout('b', true).lines, lines);
-});
-
-test('blocked storage still gives a working cart for this page', () => {
-  const blocked = { getItem: () => null, setItem() { throw new Error('quota'); }, removeItem() {} };
-  const store = createCartStore(blocked, 'k');
-  const lines = [{ itemId: 'ball', quantity: 1 }];
-  store.write({ lines, pending: null });
-  assert.equal(store.beginCheckout(lines, () => 'a').key, 'a');
-  assert.equal(store.read().pending.key, 'a');
+  const store = createCartStore(fakeStorage(), 'k', keys());
+  const { key } = store.edit(one);
+  store.beginCheckout(key);
+  assert.deepEqual(store.finishCheckout(key, false), { key, lines: one, pending: false });
+  store.beginCheckout(key);
+  assert.deepEqual(store.finishCheckout(key, true).lines, []);
+  const newer = store.edit(one);
+  assert.deepEqual(store.finishCheckout(key, true), newer);
 });
 
 test('only 400, 404 and 409 prove that no order was created', () => {
