@@ -28,7 +28,7 @@ router.get('/orders/mine', requireAuth, requireRole('player'), orderController.l
 // An admin sees the orders of a court they own (ownership checked in controller).
 router.get('/courts/:courtId/orders', requireAuth, requireRole('admin'), orderController.listCourtOrders);
 
-// The court's admin marks an order picked up.
+// The court's admin marks an order picked up or cancels it (PR-23).
 router.patch('/orders/:id/status', requireAuth, requireRole('admin'), orderController.updateOrderStatus);
 
 module.exports = router;

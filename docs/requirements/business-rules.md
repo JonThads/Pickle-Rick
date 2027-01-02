@@ -69,6 +69,9 @@
 - Players can only purchase items that are available on a specific court.
   Each court has its own shop and its own cart; an out-of-stock item cannot
   be added (PR-21).
+- Only the Court's Admin can cancel an order, and only while it is still
+  `placed`. Cancelling returns its items to stock. A picked up order cannot
+  be cancelled, and Players cannot cancel (PR-23).
 
 ## Account Deletion Rules
 

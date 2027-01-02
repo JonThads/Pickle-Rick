@@ -11,8 +11,9 @@ const STATUS = {
  * One shop order (PR-22, BR-07): who or where, its lines, total and status.
  * All amounts come from the server as text: `unit_price_php` is the price paid
  * at purchase, not the item's price today, and totals are never recomputed here.
+ * `children`: the actions the viewer may take (PR-23, admin only).
  */
-export default function OrderCard({ order, title }) {
+export default function OrderCard({ order, title, children }) {
   const status = STATUS[order.status] ?? { label: order.status, stamp: 'stamp-wax' };
   return (
     <li className="card order-card">
@@ -32,6 +33,7 @@ export default function OrderCard({ order, title }) {
         </p>
       ))}
       <p className="shop-total"><span>Total</span><strong>₱{order.total_php}</strong></p>
+      {children}
     </li>
   );
 }

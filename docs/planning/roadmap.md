@@ -97,7 +97,7 @@ Remote QA/Main PR gates remain required before promoting this branch.
 ## 2. What's remaining
 
 ### Backend — missing endpoints
-- [ ] **Purchasing/checkout** (BR-07 second half: "purchase in advance,
+- [x] **Purchasing/checkout** — done by PR-19 to PR-23 (BR-07 second half: "purchase in advance,
   pick up at court"). `orders` / `order_items` tables already exist in
   `schema.sql` — no controller, model, or routes consume them yet. Needs
   cart→order flow, stock decrement against `items.quantity`, and an order
@@ -132,6 +132,7 @@ effectively pre-agreed. Needs:
 ### Frontend — missing pages/flows
 - [x] Player-facing shop: browse a court's items, cart, checkout (BR-07, PR-21)
 - [x] Player order history / pickup status (PR-22)
+- [x] Admin order fulfilment and cancellation in Admin Court Detail (PR-23)
 - [ ] Wire up `AdminReports.jsx` to real data once analytics-python exists
   (currently a "Coming soon" placeholder — intentionally not faked)
 - [x] "Delete account" in Profile Settings (UC-06) — two-step confirm with

@@ -9479,7 +9479,7 @@
             "description": "PR-19 / FR-05. Run the full collection in order; IDs and tokens belong to this run only.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"cancelled\"\n}",
+              "raw": "{\n  \"status\": \"bogus\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
