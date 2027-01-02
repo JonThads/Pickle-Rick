@@ -300,6 +300,8 @@ test('SHOP-07-001: when orders cannot be loaded, the player is told and can try 
     await page.getByRole('button', { name: 'Refresh' }).click();
     await expect(page.getByText('No orders yet.')).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 // Opens a second tab that never hears about changes made in the first one: the
 // moment before the browser delivers its storage event, held open.
 async function openDeafTab(page: Page, court: Court) {
